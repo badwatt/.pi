@@ -1,0 +1,91 @@
+# autorouter
+
+One session, two roles. A decision model picks who starts each user turn; the boss plans and, on failure only, reviews; the worker implements. The worker is the one that spends tokens — the boss is read-only.
+
+```
+prompt ──► classifier (decision model)
+             ├── direct ─────────────────────────────► WORKER implements ──► done
+             └── plan ──► BOSS plans ──delegate──► WORKER implements
+                                 ▲                        │
+                                 └──── review on error ◄──┘
+                                        (max `routing.maxRounds`)
+```
+
+## What it does
+
+- **Boss** runs with `read`, `grep`, `find`, `ls` plus the `delegate_to_worker` tool. It cannot edit, write or run anything: the tools are absent from the request and blocked if called anyway.
+- **Worker** runs with the session's own tool set (baseline captured at `session_start`), so it writes and tests as usual.
+- **Classifier** asks one `choice` question per turn (`direct` or `plan`). Below `routing.minConfidence`, or when no classifier answers, it plans: a cheap read-only boss turn costs less than a worker run in the wrong direction.
+- **Review on failure only**: when the worker's last tool result is an error, the boss gets one review turn, capped by `routing.maxRounds`. A later success clears the failure flag, so a single stumble does not trigger a review.
+- **Restores your model and tools** when the task ends.
+- **Failover**: a credit/rate error on the role model benches it for the billing horizon and continues the same task on the next model of that role's chain, once per run.
+
+## Configuration
+
+`~/.pi/agent/autorouter.json` (or `<cwd>/.pi/autorouter.json`, which wins):
+
+```json
+{
+  "enabled": true,
+  "boss":   { "models": [{ "provider": "openai-codex", "model": "gpt-6.2-astra", "priority": 1 }] },
+  "worker": { "models": [{ "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1017", "priority": 1 }] },
+  "routing": {
+    "classifier": {
+      "mode": "decision",
+      "models": [{ "provider": "openrouter", "model": "cloudflare/clef", "priority": 1 }],
+      "timeoutMs": 5000
+    },
+    "minConfidence": 0.5,
+    "maxRounds": 2
+  },
+  "ux": { "statusBar": true, "toast": true, "log": false }
+}
+```
+
+- Chains are priority-ordered; the router takes the first usable model and skips models in cooldown.
+- A model may appear in both chains: the phases then differ only in tool set and instruction, which is all the boss/worker split needs.
+- `classifier.mode: "off"` plans every turn. `models: []` behaves the same way.
+
+## Commands and the menu
+
+`/autorouter` with no arguments opens the configuration menu — the equivalent of `/router config`, in the TUI:
+
+```
+autorouter — configuration
+▸ 🧠 Boss chain  (1)
+  🦾 Worker chain  (2)
+  🎛  Routing  (0.50 · 2 round(s))
+  🧭 Classifier  (1 model(s))
+  🎨 UX  (status toast)
+  💾 Save & exit
+  🚫 Discard & exit
+```
+
+| Key | Action |
+|---|---|
+| `Ctrl+j` / `Ctrl+k` | next / previous row |
+| `Ctrl+l` or `Enter` | open the section, confirm, add the picked model |
+| `Ctrl+h` | back to the sections |
+| `x` | remove the selected chain entry |
+| `J` / `K` | move the selected entry down / up (priority follows position) |
+| `+` / `-` | adjust min confidence (0.05) and max rounds (1) |
+| `Esc` | back one level; at the section list it closes without writing |
+
+Arrow keys are aliases for the four `Ctrl` movements. Everything edits a working copy: only `💾 Save & exit` writes the file. Adding a model opens a filterable list of the models the session can actually use.
+
+Other subcommands:
+
+| Command | Effect |
+|---|---|
+| `/autorouter status` | Enabled state, chains and current phase |
+| `/autorouter on` / `off` | Enable or disable (disabling restores your model) |
+| `/autorouter boss <provider/model>` | Put a model at the head of the boss chain |
+| `/autorouter worker <provider/model>` | Same for the worker chain |
+
+## Notes
+
+- Do not run this alongside `pi-shift-router`: both drive the session model and the tool set. Disable one.
+- Handoff is a real model switch inside the same run (`pi.setModel` + `pi.setActiveTools`), verified against pi 1.8. Each switch forfeits the prompt cache for that model, which is why `maxRounds` defaults to 2.
+- The phase instruction is appended to pi's own system prompt per request, so the boss and the worker never see each other's rules.
+
+Run the tests with `node --test tests/*.test.ts` from this directory.

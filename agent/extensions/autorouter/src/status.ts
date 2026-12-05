@@ -1,0 +1,32 @@
+/**
+ * autorouter — status-bar label (pure).
+ *
+ * One badge answers: who is working, on which model, and how many review
+ * rounds are left. Rendering only; no state changes.
+ */
+
+import type { AutoState } from "./phases.js";
+
+const SHORT = (id: string): string => id.split("/").pop() ?? id;
+
+/** `undefined` means "clear the status slot" (autorouter is idle). */
+export function statusLabel(state: AutoState, enabled: boolean): string | undefined {
+  if (!enabled && state.phase === "idle") return undefined;
+  switch (state.phase) {
+    case "idle":
+      return undefined;
+    case "plan":
+      return `[🧠 plan · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
+    case "review":
+      return `[🧐 review ${state.rounds}/${state.maxRounds} · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
+    case "work":
+      return `[🦾 work · ${state.worker ? SHORT(state.worker.modelId) : "?"}]`;
+  }
+}
+
+/** Human-readable one-liner for commands and toasts. */
+export function describeState(state: AutoState): string {
+  const boss = state.boss ? `${state.boss.provider}/${state.boss.modelId}` : "(none)";
+  const worker = state.worker ? `${state.worker.provider}/${state.worker.modelId}` : "(none)";
+  return `phase=${state.phase} boss=${boss} worker=${worker} rounds=${state.rounds}/${state.maxRounds}`;
+}

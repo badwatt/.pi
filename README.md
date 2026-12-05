@@ -16,6 +16,7 @@ npm i -g @earendil-works/pi-coding-agent
 | [notifications](agent/extensions/notifications/) | Desktop notifications via OSC 777 when agent finishes. Shows response snippet as body. | `/notifications [on\|off\|status]` |
 | [pierre-diffs](agent/extensions/pierre-diffs/) | `edit`/`write` diffs in [@pierre/diffs](https://diffs.com) style: auto/split/unified, bars/classic/none indicators, tinted lines, word-level emphasis, hunk separators | `/diffs` |
 | [pi-shift-router](agent/extensions/pi-shift-router/) | Local Fast/Smart router with Pi decision models and a dynamic Pi default | `/router`, `/route-force` |
+| [autorouter](agent/extensions/autorouter/) | Boss/worker router: a decision model picks the role, the boss plans and reviews, the worker implements | `/autorouter` |
 | [extension-settings](agent/utils/extension-settings/) | Shared utility module for persisting extension state in `settings.json` | — |
 
 ## Packages

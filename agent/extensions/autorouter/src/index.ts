@@ -1,0 +1,536 @@
+/**
+ * autorouter — one session, two roles.
+ *
+ * The classifier picks who starts: `direct` sends the turn straight to the
+ * worker; `plan` runs the read-only boss first, and the boss hands the task
+ * over through the `delegate_to_worker` tool. Handoffs are real model switches
+ * inside the same run (verified against pi 1.8): the next request goes to the
+ * new model with the new tool set and the new phase instruction.
+ *
+ * On failure only, the worker hands back to the boss for one review, up to
+ * `routing.maxRounds`. When the task ends, the user's own model and tool set
+ * are restored.
+ */
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  detectFailoverError,
+  firstInChain,
+  markFailed,
+  modelKey,
+  nextInChain,
+  type Cooldowns,
+} from "./chains.js";
+import { classifyEffort, resolveClassifiers } from "./classifier.js";
+import { loadConfig, saveConfig, type LoadedConfig } from "./config.js";
+import {
+  createState,
+  finish,
+  handoffToWork,
+  needsReview,
+  phaseForEffort,
+  recordToolResult,
+  startPlan,
+  startReview,
+  startWork,
+  type AutoState,
+} from "./phases.js";
+import { HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { describeState, statusLabel } from "./status.js";
+import { createConfigMenu } from "./tui/menu.js";
+import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel, RoleModel } from "./types.js";
+
+/** Tools a boss phase must never have: the worker's write path. */
+const BOSS_BLOCKED = new Set(["edit", "write", "bash"]);
+
+/** Inspector tools the boss is allowed, when the session knows them. */
+const BOSS_INSPECT = ["read", "grep", "find", "ls"];
+
+interface Runtime {
+  config: AutoConfig;
+  configPath: string;
+  state: AutoState;
+  cooldowns: Cooldowns;
+  /** The session's own tools, restored when autorouter is not driving. */
+  baselineTools: string[];
+  /** One failover continuation per run: a retry loop must not be unbounded. */
+  retryQueued: boolean;
+  statusBar: boolean;
+  log: boolean;
+}
+
+export default function autorouter(pi: ExtensionAPI): void {
+  const rt: Runtime = {
+    config: {} as AutoConfig,
+    configPath: "",
+    state: createState(2),
+    cooldowns: new Map(),
+    baselineTools: [],
+    retryQueued: false,
+    statusBar: true,
+    log: false,
+  };
+
+  const log = (message: string): void => {
+    if (rt.log) console.warn(`[autorouter] ${message}`);
+  };
+
+  const registry = (ctx: any): ModelRegistryLike | undefined => ctx?.modelRegistry;
+  const now = (): number => Date.now();
+
+  // ── Model and tool plumbing ───────────────────────────────────
+
+  function availableTools(all: { name?: string }[] | undefined): Set<string> {
+    return new Set((all ?? []).map((t) => t?.name ?? "").filter(Boolean));
+  }
+
+  /** Boss tools: read-only inspectors the session knows, plus the handoff. */
+  function bossToolSet(): string[] {
+    const known = availableTools(typeof pi.getAllTools === "function" ? (pi.getAllTools() as any) : []);
+    return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL];
+  }
+
+  const workerToolSet = (): string[] => [...rt.baselineTools];
+
+  function applyTools(names: string[]): void {
+    const current = pi.getActiveTools?.() ?? [];
+    if (current.join(",") === names.join(",")) return;
+    pi.setActiveTools?.(names);
+  }
+
+  async function switchRole(role: RoleModel | null, ctx: any, tools: string[]): Promise<boolean> {
+    if (role) {
+      const model = registry(ctx)?.find?.(role.provider, role.modelId);
+      if (!model) {
+        log(`model not found: ${role.provider}/${role.modelId}`);
+        return false;
+      }
+      const ok = await pi.setModel(model as never);
+      if (!ok) {
+        log(`setModel refused (auth?): ${role.provider}/${role.modelId}`);
+        return false;
+      }
+    }
+    applyTools(tools);
+    return true;
+  }
+
+  function updateStatus(ctx: any): void {
+    if (!rt.statusBar) {
+      ctx?.ui?.setStatus?.("autorouter", undefined);
+      return;
+    }
+    ctx?.ui?.setStatus?.("autorouter", statusLabel(rt.state, rt.config.enabled));
+  }
+
+  /** End of task: the user gets their model and their tools back. */
+  async function finishTask(ctx: any): Promise<void> {
+    finish(rt.state);
+    rt.retryQueued = false;
+    applyTools(rt.baselineTools);
+    const own = rt.state.userModel;
+    if (own) {
+      const model = registry(ctx)?.find?.(own.provider, own.modelId);
+      if (model) await pi.setModel(model as never);
+    }
+    updateStatus(ctx);
+  }
+
+  /** Resolve a role against its chain, honouring cooldowns. */
+  function resolveRole(role: "boss" | "worker", ctx: any, skip?: string): RoleModel | null {
+    const reg = registry(ctx);
+    return firstInChain(rt.config[role].models, {
+      find: (provider, modelId) => reg?.find?.(provider, modelId),
+      cooldowns: rt.cooldowns,
+      now: now(),
+      skip,
+    });
+  }
+
+  function nextRole(role: "boss" | "worker", failed: string, ctx: any): RoleModel | null {
+    const reg = registry(ctx);
+    return nextInChain(rt.config[role].models, failed, {
+      find: (provider, modelId) => reg?.find?.(provider, modelId),
+      cooldowns: rt.cooldowns,
+      now: now(),
+      skip: failed,
+    });
+  }
+
+  // ── Session lifecycle ─────────────────────────────────────────
+
+  pi.on("session_start", async (_event, ctx) => {
+    const loaded: LoadedConfig = await loadConfig(ctx.cwd).catch(() => ({
+      config: rt.config,
+      source: "user" as const,
+      path: "",
+    }));
+    rt.config = loaded.config;
+    rt.configPath = loaded.path;
+    rt.statusBar = rt.config.ux.statusBar;
+    rt.log = rt.config.ux.log;
+    rt.cooldowns = new Map();
+    const own: RoleModel | null = ctx.model
+      ? { provider: ctx.model.provider, modelId: ctx.model.id ?? ctx.model.modelId }
+      : null;
+    rt.state = createState(rt.config.routing.maxRounds, own);
+    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => name !== HANDOFF_TOOL);
+    updateStatus(ctx);
+  });
+
+  // ── Per-turn routing ──────────────────────────────────────────
+
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!rt.config.enabled) return;
+
+    // A follow-up run (review or failover retry) keeps the phase it was queued
+    // for: re-classifying here would fight the loop the router just built.
+    if (rt.state.phase !== "idle") {
+      const role = rt.state.phase === "work" ? rt.state.worker : rt.state.boss;
+      const tools = rt.state.phase === "work" ? workerToolSet() : bossToolSet();
+      await switchRole(role, ctx, tools);
+      updateStatus(ctx);
+      return;
+    }
+
+    if (!event.prompt?.trim()) return;
+
+    const worker = resolveRole("worker", ctx);
+    if (!worker) {
+      log("no worker model available — leaving routing to pi");
+      return;
+    }
+
+    const endpoints = rt.config.routing.classifier.mode === "decision"
+      ? resolveClassifiers(rt.config.routing.classifier.models, registry(ctx))
+      : [];
+    const verdict = await classifyEffort(event.prompt, endpoints, {
+      registry: registry(ctx),
+      timeoutMs: rt.config.routing.classifier.timeoutMs,
+      minConfidence: rt.config.routing.minConfidence,
+      verbose: rt.log,
+    });
+    const startPhase = phaseForEffort(verdict.effort);
+    log(`effort=${verdict.effort} via=${verdict.via} conf=${verdict.confidence ?? "?"} → ${startPhase}`);
+
+    if (startPhase === "work") {
+      if (!(await switchRole(worker, ctx, workerToolSet()))) return;
+      startWork(rt.state, worker);
+    } else {
+      const boss = resolveRole("boss", ctx);
+      if (!boss) {
+        // No boss configured: the worker still gets the task, it just runs it
+        // directly. Better than idling on the user's own model.
+        if (!(await switchRole(worker, ctx, workerToolSet()))) return;
+        startWork(rt.state, worker);
+      } else {
+        if (!(await switchRole(boss, ctx, bossToolSet()))) return;
+        startPlan(rt.state, boss);
+      }
+    }
+    rt.retryQueued = false;
+    updateStatus(ctx);
+    if (rt.config.ux.toast && verdict.effort === "plan") {
+      ctx.ui.notify(`autorouter: 🧠 planning on ${rt.state.boss?.modelId ?? "?"}`, "info");
+    }
+  });
+
+  // ── Phase instruction, per request ───────────────────────────
+  //
+  // The phase can change mid-run (delegate), so the instruction is attached to
+  // the request rather than to the run. Pi rebuilds the payload per request, so
+  // this appends exactly once each time.
+
+  pi.on("before_provider_request", (event: any) => {
+    if (!rt.config.enabled || rt.state.phase === "idle") return;
+    const payload = event?.payload;
+    if (!payload || !Array.isArray(payload.messages)) return;
+    const index = payload.messages.findIndex((m: any) => m?.role === "system");
+    if (index < 0) return;
+    const instruction = phaseInstruction(rt.state);
+    if (!instruction) return;
+    const base = typeof payload.messages[index].content === "string" ? payload.messages[index].content : "";
+    const messages = [...payload.messages];
+    messages[index] = { ...messages[index], content: `${base}\n\n${instruction}` };
+    return { ...payload, messages };
+  });
+
+  // ── Read-only gate ───────────────────────────────────────────
+
+  pi.on("tool_call", async (event: any) => {
+    if (!rt.config.enabled) return;
+    if (!isReadOnlyPhase(rt.state)) return;
+    if (!BOSS_BLOCKED.has(event?.toolName)) return;
+    return {
+      block: true,
+      reason:
+        `The boss phase is read-only (autorouter): ${event.toolName} is disabled. ` +
+        `Call ${HANDOFF_TOOL} with a task the worker can execute, or answer with the plan.`,
+    };
+  });
+
+  pi.on("tool_result", async (event: any) => {
+    if (!rt.config.enabled || rt.state.phase !== "work") return;
+    const text = Array.isArray(event?.content)
+      ? event.content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n")
+      : typeof event?.content === "string"
+        ? event.content
+        : "";
+    recordToolResult(rt.state, event?.isError === true, text.slice(0, 500));
+  });
+
+  // ── Handoff tool ─────────────────────────────────────────────
+
+  pi.registerTool({
+    name: HANDOFF_TOOL,
+    label: "Delegate to worker",
+    description:
+      "Hand the current task to the worker model, which has the write tools. Use it once, on its own, with a self-contained task.",
+    promptSnippet: "Hand the task to the worker model (write access lives there)",
+    promptGuidelines: [
+      `Use ${HANDOFF_TOOL} when the work needs files changed or commands run: the boss cannot do either.`,
+    ],
+    // Never part of the session's baseline: the boss set adds it explicitly.
+    defaultActive: false,
+    parameters: {
+      type: "object",
+      properties: {
+        task: {
+          type: "string",
+          description: "Self-contained task: goal, constraints, acceptance, files, out of scope.",
+        },
+      },
+      required: ["task"],
+    } as never,
+    async execute(_toolCallId: string, params: { task?: string }, _signal: unknown, _onUpdate: unknown, ctx: any) {
+      const task = typeof params?.task === "string" ? params.task.trim() : "";
+      if (!task) {
+        return { content: [{ type: "text", text: "delegate_to_worker needs a non-empty task." }], isError: true };
+      }
+      if (rt.state.phase !== "plan" && rt.state.phase !== "review") {
+        return { content: [{ type: "text", text: "Not in a boss phase: nothing to delegate." }], isError: true };
+      }
+      const worker = resolveRole("worker", ctx);
+      if (!worker) {
+        return {
+          content: [{ type: "text", text: "No worker model is available (check the chain and its auth)." }],
+          isError: true,
+        };
+      }
+      if (!(await switchRole(worker, ctx, workerToolSet()))) {
+        return {
+          content: [{ type: "text", text: `Could not switch to ${worker.provider}/${worker.modelId}.` }],
+          isError: true,
+        };
+      }
+      handoffToWork(rt.state, worker, task);
+      updateStatus(ctx);
+      log(`handoff → ${worker.provider}/${worker.modelId} (${task.length} chars)`);
+      return {
+        content: [
+          {
+            type: "text",
+            text:
+              `Handed off. You are now the WORKER (${worker.provider}/${worker.modelId}) with write access. ` +
+              "Implement the task above and verify it.",
+          },
+        ],
+        details: { worker: `${worker.provider}/${worker.modelId}` },
+      };
+    },
+  } as never);
+
+  // ── End of run: review on failure, restore when done ─────────
+
+  pi.on("agent_end", async (event: any, ctx) => {
+    if (!rt.config.enabled) return;
+
+    // A provider error on the role model: cool it down, try the next in the
+    // same chain once. The task continues where it stopped.
+    const failure = lastAssistantError(event);
+    if (failure) {
+      const role = rt.state.phase === "work" ? "worker" : "boss";
+      const current = rt.state.phase === "work" ? rt.state.worker : rt.state.boss;
+      const code = detectFailoverError(failure.message);
+      if (current && code) {
+        markFailed(rt.cooldowns, current.provider, current.modelId, now(), code);
+        log(`${role} ${current.provider}/${current.modelId} failed (${code}) — cooling down`);
+        const replacement = nextRole(role, current.modelId, ctx);
+        if (replacement && !rt.retryQueued) {
+          rt.retryQueued = true;
+          const tools = role === "worker" ? workerToolSet() : bossToolSet();
+          if (await switchRole(replacement, ctx, tools)) {
+            if (role === "worker") rt.state.worker = replacement;
+            else rt.state.boss = replacement;
+            updateStatus(ctx);
+            pi.sendMessage(
+              {
+                customType: "autorouter-retry",
+                content: `The previous model failed (${code}). Continue the same task on this one.`,
+                display: false,
+              },
+              { deliverAs: "followUp", triggerTurn: true },
+            );
+            return;
+          }
+        }
+      }
+      // No replacement: report and stop cleanly rather than loop.
+      await finishTask(ctx);
+      if (rt.config.ux.toast) {
+        ctx.ui.notify(`autorouter: task stopped — ${failure.message.slice(0, 120)}`, "warning");
+      }
+      return;
+    }
+
+    if (rt.state.phase === "work" && needsReview(rt.state)) {
+      const boss = resolveRole("boss", ctx, rt.state.boss ? modelKey(rt.state.boss.provider, rt.state.boss.modelId) : undefined)
+        ?? resolveRole("boss", ctx);
+      if (boss && (await switchRole(boss, ctx, bossToolSet()))) {
+        const error = rt.state.lastError ?? "tool error";
+        if (startReview(rt.state, boss)) {
+          updateStatus(ctx);
+          pi.sendMessage(
+            {
+              customType: "autorouter-review",
+              content: `The worker stopped on an error. Review it and either re-delegate a corrected task or answer the user.\n\nError:\n${error}`,
+              display: false,
+            },
+            { deliverAs: "followUp", triggerTurn: true },
+          );
+          if (rt.config.ux.toast) ctx.ui.notify("autorouter: 🧐 boss reviewing a failed worker run", "info");
+          return;
+        }
+      }
+    }
+
+    // Plan without a delegation, a finished review, a healthy worker: done.
+    await finishTask(ctx);
+  });
+
+  // ── Commands ─────────────────────────────────────────────────
+
+  const saveAndApply = async (ctx: any): Promise<void> => {
+    if (rt.configPath) await saveConfig(rt.config, rt.configPath).catch(() => undefined);
+    rt.statusBar = rt.config.ux.statusBar;
+    rt.log = rt.config.ux.log;
+    updateStatus(ctx);
+  };
+
+  /**
+   * `/autorouter` — the configuration menu, the equivalent of `/router config`.
+   * The catalog is read before opening: the component never awaits.
+   */
+  async function openMenu(ctx: any): Promise<void> {
+    if (ctx.mode !== "tui") {
+      ctx.ui.notify(
+        "autorouter: the configuration menu needs the TUI. Use /autorouter status, on, off, boss <p/m>, worker <p/m>.",
+        "info",
+      );
+      return;
+    }
+    const reg = registry(ctx);
+    const models: RegistryModel[] = (() => {
+      try {
+        return [...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])];
+      } catch {
+        return [];
+      }
+    })();
+    const classifiers: ClassifierModel[] = await (async () => {
+      try {
+        if (typeof reg?.getAvailableOfType === "function") {
+          return [...(await reg.getAvailableOfType("classifier"))] as ClassifierModel[];
+        }
+        return [...(reg?.getModelsOfType?.("classifier") ?? [])] as ClassifierModel[];
+      } catch {
+        return [];
+      }
+    })();
+
+    const saved = await ctx.ui.custom<AutoConfig | null>(
+      (tui: any, theme: any, keybindings: any, done: (v: AutoConfig | null) => void) =>
+        createConfigMenu({
+          config: rt.config,
+          models,
+          classifiers,
+          theme,
+          tui,
+          keybindings,
+          onSave: (config) => done(config),
+          onCancel: () => done(null),
+        }),
+    );
+    if (!saved) return;
+    rt.config = saved;
+    rt.statusBar = saved.ux.statusBar;
+    rt.log = saved.ux.log;
+    if (rt.configPath) await saveConfig(saved, rt.configPath).catch(() => undefined);
+    updateStatus(ctx);
+    ctx.ui.notify(`autorouter: configuration saved to ${rt.configPath}`, "info");
+  }
+
+  pi.registerCommand("autorouter", {
+    description: "autorouter: configuration menu (no args), status, on/off, boss/model, worker/model",
+    getArgumentCompletions: (prefix: string) => {
+      const cmds = ["config", "status", "on", "off", "boss", "worker"].filter((c) => c.startsWith(prefix.trim()));
+      return cmds.length ? cmds.map((c) => ({ value: c, label: c })) : null;
+    },
+    handler: async (args: string, ctx: any) => {
+      const raw = args.trim();
+      const [cmd, ...rest] = raw.split(/\s+/);
+      const arg = (cmd ?? "").toLowerCase();
+
+      if (!arg || arg === "config" || arg === "menu") {
+        await openMenu(ctx);
+        return;
+      }
+      if (arg === "status") {
+        const boss = rt.config.boss.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
+        const worker = rt.config.worker.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
+        ctx.ui.notify(
+          `autorouter: ${rt.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(rt.state)}`,
+          "info",
+        );
+        return;
+      }
+      if (arg === "on" || arg === "off") {
+        rt.config.enabled = arg === "on";
+        if (!rt.config.enabled) await finishTask(ctx);
+        await saveAndApply(ctx);
+        ctx.ui.notify(`autorouter: ${rt.config.enabled ? "on" : "off"}`, "info");
+        return;
+      }
+      if (arg === "boss" || arg === "worker") {
+        const ref = rest[0] ?? "";
+        const [provider, ...modelParts] = ref.split("/");
+        const model = modelParts.join("/");
+        if (!provider || !model) {
+          ctx.ui.notify(`autorouter: usage /autorouter ${arg} <provider/model>`, "warning");
+          return;
+        }
+        const entry = { provider, model, priority: 1 };
+        const models = rt.config[arg].models.filter((m) => m.provider !== provider || m.model !== model);
+        rt.config[arg].models = [entry, ...models.map((m, i) => ({ ...m, priority: i + 2 }))];
+        await saveAndApply(ctx);
+        ctx.ui.notify(`autorouter: ${arg} chain starts with ${provider}/${model}`, "info");
+        return;
+      }
+      ctx.ui.notify("autorouter: usage /autorouter [status|on|off|boss <p/m>|worker <p/m>]", "info");
+    },
+  });
+}
+
+/** The last assistant message, when it ended in a provider error. */
+function lastAssistantError(event: any): { message: string } | null {
+  const messages: any[] = Array.isArray(event?.messages) ? event.messages : [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (!m || typeof m !== "object" || m.role !== "assistant") continue;
+    if (m.stopReason === "error" && typeof m.errorMessage === "string") {
+      return { message: m.errorMessage };
+    }
+    return null;
+  }
+  return null;
+}
