@@ -24,6 +24,7 @@ import {
 } from "./chains.js";
 import {
   emptyActivity,
+  gitShowsChange,
   hasActivity,
   noteActivity,
   renderChangeSummary,
@@ -48,9 +49,10 @@ import {
   startWork,
   markAnswered,
   markAskedUser,
+  startBossQuestion,
   type AutoState,
 } from "./phases.js";
-import { HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL, ASK_BOSS_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
 import { askUserNeed, buildUserContext } from "./user-input.js";
 import { lastAssistantError, lastAssistantText } from "./transcript.js";
 import { describeState, statusLabel } from "./status.js";
@@ -158,7 +160,8 @@ export default function autorouter(pi: ExtensionAPI): void {
     return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL];
   }
 
-  const workerToolSet = (): string[] => [...rt.baselineTools];
+  const workerToolSet = (): string[] =>
+    rt.state.maxAskBoss > 0 ? [...rt.baselineTools, ASK_BOSS_TOOL] : [...rt.baselineTools];
 
   function applyTools(names: string[]): void {
     const current = pi.getActiveTools?.() ?? [];
@@ -291,8 +294,11 @@ export default function autorouter(pi: ExtensionAPI): void {
    * The tool ledger is the reliable half (it is what tells "nothing changed"
    * from "something changed"), and it is also the scope: unscoped git would
    * show a previous task's leftovers as if the worker had made them.
+   *
+   * Also reports whether git showed any change, which the review decision needs
+   * for commands-only runs.
    */
-  async function collectChanges(ctx: any, activity: WorkerActivity): Promise<string> {
+  async function collectChanges(ctx: any, activity: WorkerActivity): Promise<{ summary: string; changed: boolean }> {
     const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
     const scope = activity.files.length > 0 ? ["--", ...activity.files] : [];
     const [status, stat, diff] = await Promise.all([
@@ -300,7 +306,8 @@ export default function autorouter(pi: ExtensionAPI): void {
       gitOutput(cwd, ["diff", "--stat", ...scope]),
       gitOutput(cwd, ["diff", ...scope]),
     ]);
-    return renderChangeSummary({ activity, status, stat, diff });
+    const changed = gitShowsChange(status, stat, diff);
+    return { summary: renderChangeSummary({ activity, status, stat, diff }), changed };
   }
 
   // ── Session lifecycle ─────────────────────────────────────────
@@ -324,8 +331,10 @@ export default function autorouter(pi: ExtensionAPI): void {
     const own: RoleModel | null = saved ?? (ctx.model
       ? { provider: ctx.model.provider, modelId: ctx.model.id ?? ctx.model.modelId }
       : null);
-    rt.state = createState(rt.config.routing.maxRounds, own);
-    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => !BOSS_ONLY_TOOLS.has(name));
+    rt.state = createState(rt.config.routing.maxRounds, own, rt.config.routing.maxAskBoss ?? 0);
+    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter(
+      (name) => !BOSS_ONLY_TOOLS.has(name) && name !== ASK_BOSS_TOOL,
+    );
     updateStatus(ctx);
   }));
 
@@ -356,6 +365,7 @@ export default function autorouter(pi: ExtensionAPI): void {
         const worker = resolveRole("worker", ctx);
         if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
           rt.state.plan = pending;
+          rt.state.askedBoss = 0;
           startWork(rt.state, worker);
           rt.retryQueued = false;
           rt.autoHandoffDone = false;
@@ -594,6 +604,83 @@ export default function autorouter(pi: ExtensionAPI): void {
     },
   } as never);
 
+  pi.registerTool({
+    name: ASK_BOSS_TOOL,
+    label: "Ask the boss",
+    description:
+      "Ask the boss model to decide something you should not settle alone: an ambiguity, a risky design choice, a missing constraint. It answers and you continue. Bounded per task; do not use it for progress reports.",
+    promptSnippet: "Ask the boss to decide something before you proceed",
+    promptGuidelines: [
+      `Use ${ASK_BOSS_TOOL} for a decision that changes the work and that the task does not settle, not for status updates.`,
+    ],
+    defaultActive: false,
+    parameters: {
+      type: "object",
+      properties: {
+        question: {
+          type: "string",
+          description: "Self-contained question: the context, the options, and what you already tried.",
+        },
+      },
+      required: ["question"],
+    } as never,
+    async execute(_toolCallId: string, params: { question?: string }, _signal: unknown, _onUpdate: unknown, ctx: any) {
+      try {
+        const question = typeof params?.question === "string" ? params.question.trim() : "";
+        if (!question) {
+          return { content: [{ type: "text", text: "ask_boss needs a non-empty question." }], isError: true };
+        }
+        if (rt.state.phase !== "work") {
+          return { content: [{ type: "text", text: "Not in the worker phase: nothing to ask." }], isError: true };
+        }
+        if (rt.state.askedBoss >= rt.state.maxAskBoss) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `No boss questions left this task (${rt.state.maxAskBoss}). Decide yourself and say what you chose.`,
+              },
+            ],
+          };
+        }
+        const boss = resolveRole("boss", ctx);
+        if (!boss) {
+          return {
+            content: [{ type: "text", text: "No boss model is available (check the chain and its auth)." }],
+            isError: true,
+          };
+        }
+        if (!(await switchRole(boss, ctx, bossToolSet()))) {
+          return {
+            content: [{ type: "text", text: `Could not switch to ${boss.provider}/${boss.modelId}.` }],
+            isError: true,
+          };
+        }
+        if (!startBossQuestion(rt.state, boss, question)) {
+          return { content: [{ type: "text", text: "Could not raise the question; decide yourself." }], isError: true };
+        }
+        updateStatus(ctx);
+        log(`worker question → ${boss.provider}/${boss.modelId} (${question.length} chars)`);
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Question sent to the boss (${boss.provider}/${boss.modelId}). Its answer comes back as your corrected task.`,
+            },
+          ],
+          details: { boss: `${boss.provider}/${boss.modelId}` },
+        };
+      } catch (err) {
+        return {
+          content: [
+            { type: "text", text: `ask_boss failed: ${err instanceof Error ? err.message : String(err)}` },
+          ],
+          isError: true,
+        };
+      }
+    },
+  } as never);
+
   // ── End of run: review on failure, restore when done ─────────
 
   pi.on("agent_end", guarded("agent_end", async (event: any, ctx) => {
@@ -665,7 +752,13 @@ export default function autorouter(pi: ExtensionAPI): void {
     // decision model decides, and a doubtful or missing verdict keeps the turn
     // with the user. Handing a question to the worker answers something nobody
     // read; stopping only asks the user to continue.
-    if (rt.state.phase === "plan" && !rt.state.answered && !rt.autoHandoffDone) {
+    //
+    // A `question` review is the same situation with the roles reversed: the
+    // boss was asked by the worker, so a plain-text answer is FOR the worker and
+    // must reach it. The same decision tells the two apart.
+    const bossEndedOnPlan = rt.state.phase === "plan" && !rt.autoHandoffDone;
+    const bossEndedOnQuestion = rt.state.phase === "review" && rt.state.reviewReason === "question";
+    if ((bossEndedOnPlan || bossEndedOnQuestion) && !rt.state.answered) {
       const text = lastAssistantText((event as any).messages ?? []);
       // No message means no plan. Handing over an empty task asks the worker to
       // implement nothing — a task literally reading "the plan above" with no
@@ -710,21 +803,32 @@ export default function autorouter(pi: ExtensionAPI): void {
       }
 
       // A plan the boss never handed over would end the run with no code written
-      // and no explanation: take it as the worker's task instead.
+      // and no explanation: take it as the worker's task instead. A question
+      // review is the same move: the boss's answer is FOR the worker, and a boss
+      // that only wrote text would otherwise leave it with an unanswered
+      // question.
       const worker = resolveRole("worker", ctx);
       if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
         rt.autoHandoffDone = true;
         handoffToWork(rt.state, worker, text);
         updateStatus(ctx);
-        log("boss did not delegate — handing the plan to the worker automatically");
+        log(bossEndedOnQuestion
+          ? "boss answered in plain text — handing the answer to the worker"
+          : "boss did not delegate — handing the plan to the worker automatically");
         if (rt.config.ux.toast) {
-          ctx.ui.notify("autorouter: 🦾 boss did not delegate — worker continuing with its plan", "warning");
+          ctx.ui.notify(
+            bossEndedOnQuestion
+              ? "autorouter: 🦾 boss answered — worker continuing"
+              : "autorouter: 🦾 boss did not delegate — worker continuing with its plan",
+            "warning",
+          );
         }
         pi.sendMessage(
           {
             customType: "autorouter-autohandoff",
-            content:
-              "The boss produced this plan and did not delegate. Implement it:\n\n" + text,
+            content: bossEndedOnQuestion
+              ? "The boss answered your question. Continue the task with this:\n\n" + text
+              : "The boss produced this plan and did not delegate. Implement it:\n\n" + text,
             display: false,
           },
           { deliverAs: "followUp", triggerTurn: true },
@@ -757,27 +861,33 @@ export default function autorouter(pi: ExtensionAPI): void {
         alreadyReviewed: rt.reviewedTree !== null && rt.reviewedTree === currentTree,
       });
       if (decision !== "skip") {
-        const changeSummary = await collectChanges(ctx, rt.activity);
-        let wanted = decision === "review-now";
-        if (decision === "ask-model") {
-          const verdict = await askForReview(
-            buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary),
-            classifyEndpoints(ctx),
-            {
-              registry: registry(ctx),
-              timeoutMs: rt.config.routing.classifier.timeoutMs,
-              confidence: rt.config.routing.review?.confidence ?? 0.7,
-            },
-          );
-          // A missing or doubtful verdict reviews: looking costs a turn, not
-          // looking costs a wrong result.
-          wanted = verdict?.review !== false;
-          log(
-            `change review: ${verdict === null ? "no verdict → reviewing" : verdict.review ? "yes" : "no"}` +
-              (verdict?.confidence !== undefined ? ` (conf=${verdict.confidence.toFixed(2)})` : ""),
-          );
-        } else {
-          log("worker changed nothing — reviewing");
+        const { summary: changeSummary, changed } = await collectChanges(ctx, rt.activity);
+        // Commands alone with nothing in git: a commit moved HEAD, no byte on disk
+        // changed. The fingerprint cannot see that; the empty diff settles it.
+        const commandsOnlyNoChange = rt.activity.files.length === 0 && hasActivity(rt.activity) && !changed;
+        let wanted = decision === "review-now" && !commandsOnlyNoChange;
+        if (commandsOnlyNoChange) log("commands changed no content — nothing to review");
+        if (!commandsOnlyNoChange) {
+          if (decision === "ask-model") {
+            const verdict = await askForReview(
+              buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary),
+              classifyEndpoints(ctx),
+              {
+                registry: registry(ctx),
+                timeoutMs: rt.config.routing.classifier.timeoutMs,
+                confidence: rt.config.routing.review?.confidence ?? 0.7,
+              },
+            );
+            // A missing or doubtful verdict reviews: looking costs a turn, not
+            // looking costs a wrong result.
+            wanted = verdict?.review !== false;
+            log(
+              `change review: ${verdict === null ? "no verdict → reviewing" : verdict.review ? "yes" : "no"}` +
+                (verdict?.confidence !== undefined ? ` (conf=${verdict.confidence.toFixed(2)})` : ""),
+            );
+          } else {
+            log("worker changed nothing — reviewing");
+          }
         }
         if (wanted) {
           const boss = resolveRole("boss", ctx);

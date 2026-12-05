@@ -8,7 +8,9 @@ import {
   markAnswered,
   needsReview,
   phaseForEffort,
+  recordTask,
   recordToolResult,
+  startBossQuestion,
   startPlan,
   startReview,
   startWork,
@@ -136,4 +138,44 @@ test("starting a phase or finishing clears the parked task", () => {
   awaitUser(c, "plan");
   finish(c);
   assert.equal(c.pendingTask, null);
+});
+
+test("the worker may ask the boss, up to the per-task budget", () => {
+  const s = createState(2, null, 2);
+  startWork(s, worker);
+  assert.equal(startBossQuestion(s, boss, "which env?"), true);
+  assert.equal(s.phase, "review");
+  assert.equal(s.reviewReason, "question");
+  assert.equal(s.bossQuestion, "which env?");
+  assert.equal(s.askedBoss, 1);
+  handoffToWork(s, worker, "use staging");
+  assert.equal(s.bossQuestion, null);
+  assert.equal(startBossQuestion(s, boss, "and the region?"), true);
+  assert.equal(s.askedBoss, 2);
+  handoffToWork(s, worker, "eu-west");
+  // Budget spent: the worker decides on its own.
+  assert.equal(startBossQuestion(s, boss, "one more?"), false);
+  assert.equal(s.askedBoss, 2);
+});
+
+test("only a worker phase may ask the boss, and a new task resets the budget", () => {
+  const s = createState(2, null, 1);
+  assert.equal(startBossQuestion(s, boss, "x"), false);
+  startWork(s, worker);
+  assert.equal(startBossQuestion(s, boss, "x"), true);
+  recordTask(s, "a new request");
+  assert.equal(s.askedBoss, 0);
+});
+
+test("a question does not linger into the next review", () => {
+  const s = createState(2, null, 2);
+  startWork(s, worker);
+  startBossQuestion(s, boss, "q");
+  // The answer goes back as a task: the worker phase drops the question.
+  handoffToWork(s, worker, "answer");
+  assert.equal(s.bossQuestion, null);
+  recordToolResult(s, true, "boom");
+  assert.equal(startReview(s, boss), true);
+  assert.equal(s.reviewReason, "failure");
+  assert.equal(s.bossQuestion, null);
 });

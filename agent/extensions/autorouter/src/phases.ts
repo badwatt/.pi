@@ -10,7 +10,7 @@
 import type { Effort, Phase, RoleModel } from "./types.js";
 
 /** Why the boss is reviewing: a failed worker run, or the changes it made. */
-export type ReviewReason = "failure" | "changes";
+export type ReviewReason = "failure" | "changes" | "question";
 
 export interface AutoState {
   phase: Phase;
@@ -21,6 +21,9 @@ export interface AutoState {
   /** Completed worker → review cycles this task. */
   rounds: number;
   maxRounds: number;
+  /** Boss questions the worker has asked this task, and the cap for the task. */
+  askedBoss: number;
+  maxAskBoss: number;
   /** True when the worker's last tool result was an error. */
   failedInWork: boolean;
   lastError: string | null;
@@ -50,15 +53,23 @@ export interface AutoState {
   reviewReason: ReviewReason | null;
   /** Rendered change summary handed to a `changes` review, when one was taken. */
   changeSummary: string | null;
+  /** The worker's question handed to a `question` boss turn, when one was taken. */
+  bossQuestion: string | null;
 }
 
-export const createState = (maxRounds: number, userModel: RoleModel | null = null): AutoState => ({
+export const createState = (
+  maxRounds: number,
+  userModel: RoleModel | null = null,
+  maxAskBoss = 0,
+): AutoState => ({
   phase: "idle",
   userModel,
   boss: null,
   worker: null,
   rounds: 0,
   maxRounds: Math.max(1, Math.floor(maxRounds)),
+  askedBoss: 0,
+  maxAskBoss: Math.max(0, Math.floor(maxAskBoss)),
   failedInWork: false,
   lastError: null,
   task: null,
@@ -68,6 +79,7 @@ export const createState = (maxRounds: number, userModel: RoleModel | null = nul
   askedUser: false,
   reviewReason: null,
   changeSummary: null,
+  bossQuestion: null,
 });
 
 /** The boss plans first: the classifier asked for it, or it was unsure. */
@@ -80,6 +92,7 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
   s.askedUser = false;
   s.reviewReason = null;
   s.changeSummary = null;
+  s.bossQuestion = null;
 };
 
 /** The worker runs the turn directly (simple task). */
@@ -87,6 +100,7 @@ export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.phase = "work";
   s.worker = worker;
   s.pendingTask = null;
+  s.bossQuestion = null;
   s.failedInWork = false;
   s.lastError = null;
   s.answered = false;
@@ -98,6 +112,8 @@ export const startWork = (s: AutoState, worker: RoleModel): void => {
 /** Remember the user's request, for the review prompt later in the task. */
 export const recordTask = (s: AutoState, task: string): void => {
   s.task = task.trim() || null;
+  // A new task gets a fresh question budget.
+  s.askedBoss = 0;
 };
 
 /**
@@ -134,6 +150,7 @@ const enterReview = (s: AutoState, boss: RoleModel, reason: ReviewReason): boole
   s.failedInWork = false;
   s.answered = false;
   s.askedUser = false;
+  s.bossQuestion = null;
   return true;
 };
 
@@ -158,6 +175,25 @@ export const startChangeReview = (s: AutoState, boss: RoleModel, summary: string
   const ok = enterReview(s, boss, "changes");
   if (ok) s.changeSummary = summary;
   return ok;
+};
+
+/**
+ * Worker → boss mid-task: the worker reached a decision it should not make
+ * alone. Capped by `maxAskBoss`, so a cheap worker cannot outsource its thinking
+ * to the expensive one; once the budget is spent it must decide.
+ */
+export const startBossQuestion = (s: AutoState, boss: RoleModel, question: string): boolean => {
+  if (s.phase !== "work") return false;
+  if (s.askedBoss >= s.maxAskBoss) return false;
+  s.askedBoss += 1;
+  s.phase = "review";
+  s.boss = boss;
+  s.reviewReason = "question";
+  s.bossQuestion = question;
+  s.failedInWork = false;
+  s.answered = false;
+  s.askedUser = false;
+  return true;
 };
 
 /** The boss decided the request needs no code change (it called answer_here). */
@@ -195,6 +231,7 @@ export const finish = (s: AutoState): void => {
   s.lastError = null;
   s.reviewReason = null;
   s.changeSummary = null;
+  s.bossQuestion = null;
 };
 
 /** Which role a turn starts on, from the classifier's verdict. */

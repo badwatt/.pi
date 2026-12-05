@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { gitShowsChange } from "../src/changes.ts";
 import {
   buildReviewContext,
   mapReview,
@@ -104,4 +105,11 @@ test("a malformed or failed answer yields no verdict, which the caller treats as
   assert.equal(mapReview({ stopReason: "stop", answers: {} }, 0.5), null);
   assert.equal(mapReview({ stopReason: "stop", answers: { review: { type: "refusal" } } }, 0.5), null);
   assert.equal(mapReview({ stopReason: "stop", answers: { review: { type: "bool" } } }, 0.5), null);
+});
+
+test("git shows a change only when an output has content", () => {
+  assert.equal(gitShowsChange("", "", ""), false);
+  assert.equal(gitShowsChange(null, undefined, "  \n"), false);
+  assert.equal(gitShowsChange(" M a.ts", "", ""), true);
+  assert.equal(gitShowsChange("", "", "diff --git a/x b/x"), true);
 });

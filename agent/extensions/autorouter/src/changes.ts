@@ -118,3 +118,14 @@ export function renderChangeSummary(input: ChangeInputs): string {
   if (input.diff?.trim()) lines.push(`\`git diff\` (truncated):\n${truncate(input.diff.trim())}`);
   return lines.join("\n\n");
 }
+
+/**
+ * Whether git shows any working-tree change at all.
+ *
+ * A commit moves HEAD: `git diff` empties although no byte on disk changed, and
+ * the tree fingerprint with it. The fingerprint cannot tell that from a real
+ * write, but the three outputs can: a commit leaves all of them empty.
+ */
+export function gitShowsChange(status: string | null | undefined, stat: string | null | undefined, diff: string | null | undefined): boolean {
+  return [status, stat, diff].some((out) => !!out?.trim());
+}

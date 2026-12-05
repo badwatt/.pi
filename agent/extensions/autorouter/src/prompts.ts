@@ -12,6 +12,7 @@ import { isBossPhase } from "./phases.js";
 export const HANDOFF_TOOL = "delegate_to_worker";
 export const ANSWER_TOOL = "answer_here";
 export const ASK_TOOL = "ask_user";
+export const ASK_BOSS_TOOL = "ask_boss";
 
 const BOSS_RULES = `## Role: BOSS (read-only)
 
@@ -36,11 +37,17 @@ finished, forgot, or are waiting for the user. Decide, then call the tool.
 
 Do not narrate the plan to the user before delegating: the worker's result is what they see.`;
 
-const WORKER_RULES = `## Role: WORKER
+const WORKER_RULES = (state: AutoState): string => `## Role: WORKER
 
 You implement. You have the full tool set; the boss does not. Work until the task is done:
 edit files, run the tests, verify the result. Report what changed and what you verified.
-
+${state.maxAskBoss > 0
+  ? `
+If a decision changes the work and the task does not settle it — an ambiguity, a risky choice —
+call \`${ASK_BOSS_TOOL}\` instead of guessing. It is bounded, so use it for decisions, not for
+progress reports.
+`
+  : ""}
 If the task is impossible or blocked, say exactly what blocks it instead of a partial guess.`;
 
 const REVIEW_RULES = (state: AutoState): string => `## Role: BOSS (review)
@@ -84,17 +91,38 @@ re-run), \`${ASK_TOOL}\` if only the user can settle something, or \`${ANSWER_TO
 acceptable. Do not edit anything yourself — you cannot. Round ${state.rounds} of ${state.maxRounds}.`;
 
 /**
+ * The boss answering a worker's mid-task question.
+ *
+ * The answer must travel back inside the delegated task: a boss that replies in
+ * plain text leaves the worker with nothing, so the router hands the text over as
+ * the task (see the auto-handoff in index.ts).
+ */
+const QUESTION_RULES = (state: AutoState): string => `## Role: BOSS (answer the worker)
+
+The worker stopped mid-task to ask you something it should not decide alone:
+
+\`\`\`
+${(state.bossQuestion ?? "(no question recorded)").slice(0, 4_000)}
+\`\`\`
+
+Decide, then call **exactly one** tool: \`${HANDOFF_TOOL}\` with the answer written into the
+corrected task so the worker continues from it, \`${ASK_TOOL}\` if only the user can settle it, or
+\`${ANSWER_TOOL}\` if the task should stop here. Question ${state.askedBoss} of ${state.maxAskBoss}.`;
+
+/**
  * The instruction block for the phase that is about to run, or undefined when
  * autorouter is not driving.
  */
 export function phaseInstruction(state: AutoState): string | undefined {
   if (state.phase === "plan") return BOSS_RULES;
   if (state.phase === "review") {
-    return state.reviewReason === "changes" ? CHANGE_REVIEW_RULES(state) : REVIEW_RULES(state);
+    if (state.reviewReason === "changes") return CHANGE_REVIEW_RULES(state);
+    if (state.reviewReason === "question") return QUESTION_RULES(state);
+    return REVIEW_RULES(state);
   }
   if (state.phase === "work") {
     const task = state.plan ? `\n\nThe boss handed you this task:\n\n\`\`\`\n${state.plan}\n\`\`\`` : "";
-    return `${WORKER_RULES}${task}`;
+    return `${WORKER_RULES(state)}${task}`;
   }
   return undefined;
 }

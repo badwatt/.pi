@@ -39,6 +39,8 @@ export interface AutoConfig {
     minConfidence: number;
     /** Worker → review cycles before the boss's answer is final. */
     maxRounds: number;
+    /** Worker → boss questions allowed per task; 0 disables `ask_boss`. */
+    maxAskBoss: number;
     /** When a finished worker run is worth reviewing (see review.ts). */
     review: ReviewConfig;
   };
