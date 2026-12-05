@@ -50,7 +50,7 @@ import {
   type AutoState,
 } from "./phases.js";
 import { HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
-import { looksLikeQuestion } from "./text.js";
+import { askUserNeed, buildUserContext } from "./user-input.js";
 import { describeState, statusLabel } from "./status.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { sharedModels } from "./validate.js";
@@ -607,23 +607,49 @@ export default function autorouter(pi: ExtensionAPI): void {
       }
     }
 
-    // A boss that is waiting for the user must be left alone: its text is a
-    // QUESTION, and handing it to the worker answers a question the user never
-    // got to read. Explicit (`ask_user`) or not (the text reads as a question),
-    // the turn ends here and the user replies.
-    if (rt.state.phase === "plan" && (rt.state.askedUser || looksLikeQuestion(lastAssistantText((event as any).messages ?? [])))) {
-      log("boss is waiting for the user — ending the task here");
-      if (rt.config.ux.toast) ctx.ui.notify("autorouter: ❓ boss is waiting for your answer", "info");
-      await finishTask(ctx);
-      return;
-    }
-
-    // A plan the boss never handed over would end the run with no code written
-    // and no explanation. Take the plan as the worker's task instead: a boss
-    // that forgot to delegate must not silently do nothing.
+    // A boss that did not delegate left one of two things: a plan the router
+    // should hand over, or something addressed to the user (a question, a
+    // proposal awaiting a decision). A text rule cannot tell them apart —
+    // "Si quieres, lo implemento" is a proposal with no question mark — so the
+    // decision model decides, and a doubtful or missing verdict keeps the turn
+    // with the user. Handing a question to the worker answers something nobody
+    // read; stopping only asks the user to continue.
     if (rt.state.phase === "plan" && !rt.state.answered && !rt.autoHandoffDone) {
-      const worker = resolveRole("worker", ctx);
       const text = lastAssistantText((event as any).messages ?? []);
+      const needsUser = rt.state.askedUser
+        ? true
+        : await (async () => {
+            // The explicit tool settles it; otherwise ask.
+            const verdict = await askUserNeed(
+              buildUserContext(rt.state.task ?? "", text),
+              classifyEndpoints(ctx),
+              {
+                registry: registry(ctx),
+                timeoutMs: rt.config.routing.classifier.timeoutMs,
+                confidence: rt.config.routing.review?.confidence ?? 0.7,
+              },
+            );
+            log(
+              `boss did not delegate: ${verdict === null ? "no verdict → waiting for the user" : verdict.needed ? "user needed" : "plain plan → hand over"}` +
+                (verdict?.confidence !== undefined ? ` (conf=${verdict.confidence.toFixed(2)})` : ""),
+            );
+            // No verdict means "could not tell", and the safe reading is that
+            // the user is waiting to be answered.
+            return verdict?.needed !== false;
+          })();
+
+      if (needsUser) {
+        log("boss is waiting for the user — ending the task here");
+        if (rt.config.ux.toast) {
+          ctx.ui.notify("autorouter: ❓ the boss is waiting for you — the task stopped here", "info");
+        }
+        await finishTask(ctx);
+        return;
+      }
+
+      // A plan the boss never handed over would end the run with no code written
+      // and no explanation: take it as the worker's task instead.
+      const worker = resolveRole("worker", ctx);
       if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
         rt.autoHandoffDone = true;
         handoffToWork(rt.state, worker, text || "Implement the plan above.");

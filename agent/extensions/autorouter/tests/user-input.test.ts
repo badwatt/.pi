@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildUserContext, mapUserNeed } from "../src/user-input.ts";
+
+const answer = (probability: number) => ({
+  stopReason: "stop",
+  answers: { needs_user: { type: "bool", probability } },
+});
+
+test("the question carries the boss's message and uses true/false criteria", () => {
+  const ctx = buildUserContext("deploy the service", "Si quieres, lo implemento.");
+  assert.equal(ctx.questions.needs_user.type, "bool");
+  // A bool question travels as `noul`, whose criteria are keyed by booleans.
+  assert.deepEqual(Object.keys(ctx.questions.needs_user.criteria), ["true", "false"]);
+  assert.equal(ctx.state.task, "deploy the service");
+  assert.equal(ctx.state.boss_message, "Si quieres, lo implemento.");
+});
+
+test("a proposal awaiting a decision counts as needing the user", () => {
+  assert.equal(mapUserNeed(answer(0.9), 0.7)?.needed, true);
+  // No question mark involved: this is exactly what a text rule got wrong.
+  assert.equal(mapUserNeed(answer(0.8), 0.7)?.needed, true);
+});
+
+test("only a confident no hands the message to the worker", () => {
+  assert.equal(mapUserNeed(answer(0.05), 0.7)?.needed, false);
+  // A doubtful no is not a no: 0.4 is only 60% confident, under the 0.7 bar.
+  assert.equal(mapUserNeed(answer(0.4), 0.7)?.needed, true);
+  // Exactly at the bar counts as confident enough (the rule is `decisive < bar`).
+  assert.equal(mapUserNeed(answer(0.3), 0.7)?.needed, false);
+});
+
+test("a missing or unusable answer is treated as needing the user", () => {
+  assert.equal(mapUserNeed(null, 0.7), null);
+  assert.equal(mapUserNeed({ stopReason: "error", answers: {} }, 0.7), null);
+  assert.equal(mapUserNeed({ stopReason: "stop", answers: {} }, 0.7), null);
+  assert.equal(mapUserNeed({ stopReason: "stop", answers: { needs_user: { type: "refusal" } } }, 0.7), null);
+});
+
+test("the noul shape is accepted as well as probability", () => {
+  assert.equal(mapUserNeed({ stopReason: "stop", answers: { needs_user: { noul: 0.9 } } }, 0.7)?.needed, true);
+});

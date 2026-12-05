@@ -43,14 +43,14 @@ export const REVIEW_INSTRUCTIONS =
   "Answer no when the changes are routine and self-evidently correct.";
 
 export const REVIEW_CRITERIA = {
-  yes: "Delicate or high-blast-radius: worth a reviewer's turn.",
-  no: "Routine and contained: a review would only spend time.",
+  true: "Delicate or high-blast-radius: worth a reviewer's turn.",
+  false: "Routine and contained: a review would only spend time.",
 } as const;
 
 export interface ReviewContextLike {
   state: { task: string; plan: string; changes: string };
   questions: {
-    review: { type: "bool"; instructions: string; criteria: { yes: string; no: string } };
+    review: { type: "bool"; instructions: string; criteria: { true: string; false: string } };
   };
 }
 

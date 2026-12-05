@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bindMatches, isCancelKey, menuKey } from "../src/tui/keys.ts";
-import { looksLikeQuestion } from "../src/text.ts";
 
 test("Ctrl+hjkl drive the menu", () => {
   assert.equal(menuKey("\x0b"), "up"); // Ctrl+k
@@ -56,19 +55,4 @@ test("a throwing manager is swallowed, not propagated", () => {
   assert.equal(bindMatches(undefined)("\x1b", "tui.select.cancel"), false);
 });
 
-test("a boss waiting for an answer is recognised, so it is not handed to the worker", () => {
-  assert.equal(looksLikeQuestion("Which environment: staging or production?"), true);
-  assert.equal(looksLikeQuestion("Which environment: staging or production?\n"), true);
-  assert.equal(looksLikeQuestion("请问用哪个环境？"), true);
-  // The deciding line is the LAST one: a plan may mention a question mid-way.
-  assert.equal(
-    looksLikeQuestion("Should I use Redis? I checked: no.\n\nPlan:\n1) read\n2) edit\n3) test"),
-    false,
-  );
-});
 
-test("a plan is not mistaken for a question", () => {
-  assert.equal(looksLikeQuestion("Plan: 1) read parser.ts 2) extract the tokenizer 3) add a test"), false);
-  assert.equal(looksLikeQuestion(""), false);
-  assert.equal(looksLikeQuestion("   \n  "), false);
-});

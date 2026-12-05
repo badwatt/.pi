@@ -65,7 +65,7 @@ test("the simple-task threshold is opt-in and file-counted", () => {
 test("the question carries the task, the plan and the changes", () => {
   const ctx = buildReviewContext("harden the auth flow", "split token and session", "files: a.ts");
   assert.equal(ctx.questions.review.type, "bool");
-  assert.deepEqual(Object.keys(ctx.questions.review.criteria), ["yes", "no"]);
+  assert.deepEqual(Object.keys(ctx.questions.review.criteria), ["true", "false"]);
   assert.equal(ctx.state.task, "harden the auth flow");
   assert.equal(ctx.state.plan, "split token and session");
   assert.equal(ctx.state.changes, "files: a.ts");
