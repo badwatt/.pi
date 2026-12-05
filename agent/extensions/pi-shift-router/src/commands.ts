@@ -693,6 +693,14 @@ export async function routeConfigWizard(
         "Verbose log — write decisions to ~/.pi/agent/logs/shift-router.log (debug)",
         ux.routerLogVerbose,
       ),
+      toggleRow(
+        "Smart read-only — Smart plans/reviews; edit+write hidden and blocked (opt-in)",
+        config.routing.smartReadOnly?.enabled === true,
+      ),
+      toggleRow(
+        "Judge picks failover — the decision judge chooses the next model (opt-in)",
+        config.routing.failover?.judgePicks === true,
+      ),
       "✅ Done",
     ];
 
@@ -704,6 +712,13 @@ export async function routeConfigWizard(
     else if (idx === 1) ux.statusBar = !ux.statusBar;
     else if (idx === 2) ux.inlineToast = !ux.inlineToast;
     else if (idx === 3) ux.routerLogVerbose = !ux.routerLogVerbose;
+    else if (idx === 4) {
+      const readOnly = config.routing.smartReadOnly ?? { enabled: false };
+      config.routing.smartReadOnly = { ...readOnly, enabled: !readOnly.enabled };
+    } else if (idx === 5) {
+      const failover = config.routing.failover ?? { judgePicks: false };
+      config.routing.failover = { ...failover, judgePicks: !failover.judgePicks };
+    }
   }
 
   async function editCacheAware(): Promise<void> {

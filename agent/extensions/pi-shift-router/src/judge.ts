@@ -16,7 +16,13 @@ import { appendRouterLog } from "./log.js";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import type { JudgeResult, Tier, ProviderEndpoint, ModelRegistryLike } from "./types.js";
-import { detectFailoverError } from "./failover.js";
+import {
+  buildFailoverContext,
+  detectFailoverError,
+  mapFailoverChoice,
+  modelKey,
+  type FailoverCandidate,
+} from "./failover.js";
 import { providerSessionHeaders } from "./provider-attribution.js";
 import {
   ORCHESTRATE_CRITERIA,
@@ -569,4 +575,63 @@ export async function classify(
     console.warn("[ShiftRouter] Judge LLM unavailable — holding position on current tier");
   }
   return { tier: "fast", source: "fallback" };
+}
+
+/**
+ * Judge-picked failover (fork-local): ask the decision judge which healthy
+ * model should finish the task that just lost one.
+ *
+ * Only classifier endpoints are tried — an LLM endpoint would have to emit
+ * JSON that survives parsing, and this path must never delay the retry. Any
+ * failure returns null, and the caller keeps the priority-ordered fallback.
+ */
+export async function chooseFailoverModel(
+  prompt: string,
+  endpoints: ProviderEndpoint[] | null | undefined,
+  failed: { provider: string; model: string; code: string },
+  candidates: readonly FailoverCandidate[],
+  timeout = 10_000,
+  verbose = false,
+  registry?: ModelRegistryLike,
+  sessionId?: string,
+): Promise<FailoverCandidate | null> {
+  if (candidates.length === 0 || typeof registry?.classify !== "function") return null;
+  const keys = candidates.map((c) => modelKey(c.provider, c.modelId));
+  const context = buildFailoverContext(prompt, failed, candidates);
+
+  for (const endpoint of endpoints ?? []) {
+    if (!endpoint.classifier) continue;
+    const model = normalizeClassifierModel(endpoint.classifier);
+    const effectiveTimeout = decisionTimeoutFor(model.api ?? endpoint.apiType, timeout);
+    const attribution = providerSessionHeaders(
+      { ...endpoint, provider: model.provider, baseUrl: model.baseUrl ?? endpoint.baseUrl },
+      sessionId,
+    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+    try {
+      if (verbose) appendRouterLog(`[ShiftRouter] Failover judge → ${model.provider}/${model.id}`);
+      const raw = await registry.classify(model, context, {
+        timeoutMs: effectiveTimeout,
+        maxRetries: 0,
+        signal: controller.signal,
+        ...(Object.keys(attribution).length > 0 ? { headers: attribution } : {}),
+      });
+      const picked = mapFailoverChoice(raw as { stopReason?: string; answers?: Record<string, unknown> }, keys);
+      if (picked) {
+        if (verbose) appendRouterLog(`[ShiftRouter] Failover judge picked ${picked}`);
+        return candidates.find((c) => modelKey(c.provider, c.modelId) === picked) ?? null;
+      }
+      if (verbose) {
+        appendRouterLog(
+          `[ShiftRouter] Failover judge returned no usable pick (${(raw as { stopReason?: string })?.stopReason ?? "?"})`,
+        );
+      }
+    } catch (err) {
+      if (verbose) appendRouterLog(`[ShiftRouter] Failover judge threw: ${err}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
 }

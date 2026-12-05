@@ -162,6 +162,20 @@ export interface RoutingConfig {
     sameFamilyPenalty?: number;
     idleBoundaryMs: number;
   };
+  /**
+   * Opt-in read-only Smart tier (fork-local). When enabled, a turn the router
+   * decides on the Smart tier runs with `tools` hidden from the request and
+   * blocked at call time: the Smart model plans and reviews, and the Fast tier
+   * writes the code. Default off, so routing is unchanged unless asked for.
+   */
+  smartReadOnly?: { enabled: boolean; tools?: string[] };
+  /**
+   * Runtime failover policy (fork-local). `judgePicks` lets the decision judge
+   * choose the next model among the healthy candidates of the tier that just
+   * lost one, instead of taking the first by priority. `billingCooldownMs` is
+   * how long a credit/balance failure (402) keeps a model out of rotation.
+   */
+  failover?: { judgePicks?: boolean; billingCooldownMs?: number };
 }
 
 /** Full SLIM Router configuration */
@@ -347,6 +361,12 @@ export interface OrchestrationState {
  * Fast-tier prices; the escalation threshold stays about failure tolerance,
  * not plan size.
  */
+/** Tools hidden and blocked on a read-only Smart turn when none are configured. */
+export const SMART_READ_ONLY_TOOLS = ["edit", "write"] as const;
+
+/** Default credit-exhausted cooldown: the 6h backoff cap. */
+export const DEFAULT_BILLING_COOLDOWN_MS = 6 * 60 * 60_000;
+
 export const ORCHESTRATION_LIMITS = {
   maxRounds: { min: 1, max: 20, fallback: 6, legacyDefault: 3 },
   escalationThreshold: { min: 1, max: 6, fallback: 2 },
@@ -378,6 +398,8 @@ export const DEFAULT_CONFIG: ShiftRouterConfig = {
       sameFamilyPenalty: 1.5,
       idleBoundaryMs: 5 * 60_000,
     },
+    smartReadOnly: { enabled: false, tools: [...SMART_READ_ONLY_TOOLS] },
+    failover: { judgePicks: false, billingCooldownMs: DEFAULT_BILLING_COOLDOWN_MS },
   },
   ux: {
     quietMode: false,

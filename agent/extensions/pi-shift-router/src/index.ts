@@ -8,6 +8,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Tier, ShiftRouterConfig, RouterState, ProviderEndpoint } from "./types.js";
+import { SMART_READ_ONLY_TOOLS } from "./types.js";
 import { appendRouterLog } from "./log.js";
 import { loadConfig, resolveJudgeEndpoints, applyProfile } from "./config.js";
 
@@ -18,7 +19,7 @@ import { loadConfig, resolveJudgeEndpoints, applyProfile } from "./config.js";
 const PROFILE_FLAG = "shift-router-profile";
 import { findBestModelForTier, formatTierDisplay } from "./tier.js";
 import { formatStatusBarLabel } from "./status-bar.js";
-import { classify } from "./judge.js";
+import { classify, chooseFailoverModel } from "./judge.js";
 import {
   createRouterState,
   processRoute,
@@ -45,6 +46,8 @@ import {
 import { auditOrchestration, callAuditLLM, extractFinalAssistantText, extractWorkerResults } from "./audit.js";
 import {
   planTurnFailover,
+  listFailoverCandidates,
+  modelKey,
   detectTurnFailure,
   markModelFailed,
   clearModelCooldown,
@@ -148,6 +151,13 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
   // recentSpeeds window and permanently disabled itself after the first
   // successful recording anywhere in the session (Bug A, v1.4.2).
   let primarySpeedRecorded = false;
+
+  /**
+   * Turn-scoped read-only Smart tier (fork-local): the tools hidden from this
+   * turn's request and blocked at call time, or null when the turn is not
+   * read-only. Cleared at agent_end, recomputed on every before_agent_start.
+   */
+  let smartReadOnlyTools: string[] | null = null;
 
   const getConfig = () => config;
   const getBaseConfig = () => baseConfig;
@@ -337,6 +347,9 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
 
     // New turn → the primary throughput path has recorded nothing yet.
     primarySpeedRecorded = false;
+    // Cleared before the enabled/prompt early return: a stale read-only flag
+    // must never leak into a turn that never recomputes it.
+    smartReadOnlyTools = null;
 
     if (!config?.enabled || !event.prompt?.trim()) return;
 
@@ -527,6 +540,26 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
     // status-bar label) lingered.
     const orchestrationAllowed = !state.manualOverride.active;
     let orchestratorSystemPrompt: string | undefined;
+
+    // ── Read-only Smart tier (fork-local, opt-in) ────────────────
+    // The declarations leave the request (that is the token saving) AND the
+    // call is blocked at runtime, so the model cannot route around a schema
+    // it no longer sees.
+    let readOnlyPrompt: string | undefined;
+    if (config.routing.smartReadOnly?.enabled && result.decisionTier === "smart") {
+      const tools = config.routing.smartReadOnly.tools ?? [...SMART_READ_ONLY_TOOLS];
+      if (tools.length > 0) {
+        smartReadOnlyTools = tools;
+        readOnlyPrompt =
+          "\n\n## Read-only Smart tier\n" +
+          `This turn runs on the Smart tier with ${tools.join(", ")} disabled. Do not write or modify files. ` +
+          "Produce the plan, the exact changes, or the review; the Fast tier implements them.";
+        if (config.ux.routerLogVerbose) {
+          appendRouterLog(`[ShiftRouter] 🔒 read-only smart turn — hiding/blocking ${tools.join(", ")}`);
+        }
+      }
+    }
+
     try {
       if (
         orchestrationAllowed &&
@@ -623,7 +656,10 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
     // before_agent_start chain reads `result.systemPrompt` from the return
     // value, NOT `event.systemPrompt` (in-place mutation is dead code).
     if (orchestratorSystemPrompt !== undefined) {
-      return { systemPrompt: orchestratorSystemPrompt };
+      return { systemPrompt: orchestratorSystemPrompt + (readOnlyPrompt ?? "") };
+    }
+    if (readOnlyPrompt !== undefined) {
+      return { systemPrompt: `${(event as any).systemPrompt ?? ""}${readOnlyPrompt}` };
     }
   });
 
@@ -644,6 +680,8 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
     // the UI from clearing it, this guarantees it goes away.
     try { ctx.ui.setWorkingVisible(false); } catch { /* ignore */ }
     if (!initialized) await init(ctx);
+    // The read-only Smart window is per turn: it must never leak into the next.
+    smartReadOnlyTools = null;
 
     // ── Orchestration lifecycle (SPEC §9.3) ────────────────────
     // MVP is single-turn orchestration: the Smart turn that got the
@@ -770,6 +808,55 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
       (ctx as any).modelRegistry as any,
       t0,
     );
+
+    // ── Judge-picked failover (fork-local, opt-in) ────────────────
+    // The failed model's tier usually has several healthy candidates. With
+    // `failover.judgePicks` on, the decision judge picks the one that fits
+    // THIS task instead of taking the first by priority. Any failure falls
+    // back to the priority order — this path never blocks the retry.
+    let chosenFallback = plan?.fallback ?? null;
+    if (plan && chosenFallback && config.routing.failover?.judgePicks) {
+      const registry = (ctx as any).modelRegistry as any;
+      const failTier =
+        findTierForModel(config, plan.failed.provider, plan.failed.model) ?? state.currentTier;
+      const candidates = listFailoverCandidates(
+        failTier,
+        config,
+        registry,
+        state.modelCooldowns,
+        t0,
+        modelKey(plan.failed.provider, plan.failed.model),
+      );
+      if (candidates.length > 1) {
+        const priced = candidates.map((c) => {
+          const model = (() => {
+            try {
+              return registry?.find?.(c.provider, c.modelId);
+            } catch {
+              return undefined;
+            }
+          })() as { cost?: { input?: number }; contextWindow?: number } | undefined;
+          return {
+            ...c,
+            ...(typeof model?.cost?.input === "number" ? { cost: model.cost.input } : {}),
+            ...(typeof model?.contextWindow === "number" ? { contextWindow: model.contextWindow } : {}),
+          };
+        });
+        const picked = await chooseFailoverModel(
+          lastUserPrompt((event as any).messages ?? []),
+          fastEndpoints,
+          plan.failed,
+          priced,
+          config.routing.judgeTimeout ?? 10_000,
+          config.ux.routerLogVerbose,
+          registry,
+        );
+        if (picked) {
+          chosenFallback = { provider: picked.provider, modelId: picked.modelId, tier: failTier };
+        }
+      }
+    }
+
     if (config.ux.routerLogVerbose) {
       appendRouterLog(`[ShiftRouter][diag] agent_end entered: messages=${msgCount} plan=${plan ? "failover" : "none"} elapsed=${Date.now() - t0}ms`);
       // Dump a compact shape of every message so the next-turn API 400
@@ -853,16 +940,16 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
     // Diagnosability: a failed failover is otherwise easy to miss when
     // pi's own same-model retries keep producing identical errors. Warn
     // unconditionally (console.warn is not gated by inlineToast).
-    if (!plan.switched || !plan.fallback) {
+    if (!plan.switched || !chosenFallback) {
       const failTier = findTierForModel(config, plan.failed.provider, plan.failed.model) ?? state.currentTier;
       console.warn(
         `[ShiftRouter] ⚠ failover unavailable: ${plan.failed.provider}/${plan.failed.model} failed (${plan.failed.code}); no healthy ${failTier}-tier candidate (cooldown/exhausted). Keeping current model. Cross-tier switching is disabled by principle.`,
       );
     }
 
-    if (plan.switched && plan.fallback) {
+    if (plan.switched && chosenFallback) {
       const ok = await applyModelSwitch(
-        plan.fallback, state,
+        chosenFallback, state,
         (ctx as any).modelRegistry as any,
         (m) => pi.setModel(m as any),
       );
@@ -870,7 +957,7 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
         const retry = formatRemaining(remainingFor(state, plan.failed.provider, plan.failed.model));
         ctx.ui.notify(
           `⚠️ ${shortModel(plan.failed.provider, plan.failed.model)} unavailable (${plan.failed.code}), ` +
-          `switching to ${shortModel(plan.fallback.provider, plan.fallback.modelId)} — retry in ${retry}`,
+          `switching to ${shortModel(chosenFallback.provider, chosenFallback.modelId)} — retry in ${retry}`,
           "warning",
         );
       }
@@ -896,10 +983,39 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
   // Works whether the subagent tool comes from pi-subagents or anywhere
   // else — we only watch the tool name.
 
+  // ── Read-only Smart tier: drop the declarations per request ────
+  // Pi rebuilds `systemPromptOptions.hiddenTools` from its own loadout, so
+  // mutating it in before_agent_start has no effect. The payload is the only
+  // place a declaration can actually leave the request: dropping it there
+  // saves those tokens on every request of the turn and leaves the model no
+  // schema to call. The runtime block below is the second half of the gate.
+  pi.on("before_provider_request", (event: any) => {
+    if (!smartReadOnlyTools?.length) return;
+    const payload = event?.payload;
+    if (!Array.isArray(payload?.tools)) return;
+    const hidden = new Set(smartReadOnlyTools);
+    const kept = payload.tools.filter((tool: any) => !hidden.has(tool?.function?.name ?? tool?.name));
+    if (kept.length === payload.tools.length) return;
+    if (config?.ux?.routerLogVerbose) {
+      appendRouterLog(`[ShiftRouter] 🔒 dropped ${payload.tools.length - kept.length} tool declaration(s) from the request`);
+    }
+    return { ...payload, tools: kept };
+  });
+
   pi.on("tool_call", async (event, ctx) => {
     if (!initialized) await init(ctx);
     if (!config?.enabled) return;
     const e: any = event;
+    // Read-only Smart tier (fork-local): refuse the hidden tools at runtime.
+    if (smartReadOnlyTools?.includes(e?.toolName)) {
+      appendRouterLog(`[ShiftRouter] 🔒 blocked ${e.toolName} on the read-only Smart tier`);
+      return {
+        block: true,
+        reason:
+          `The Smart tier is read-only in this session (pi-shift-router): ${e.toolName} is disabled. ` +
+          "Produce the plan or the exact changes instead; the Fast tier implements them.",
+      };
+    }
     if (e?.toolName !== "subagent") return;
     if (!state.orchestration.active) {
       if (config.ux.routerLogVerbose) {
@@ -1201,6 +1317,22 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
 }
 
 // ── Display helpers ────────────────────────────────────────────────
+
+/** Last user text in a transcript — the prompt the failover judge reasons about. */
+function lastUserPrompt(messages: readonly unknown[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string; content?: unknown } | undefined;
+    if (m?.role !== "user") continue;
+    if (typeof m.content === "string") return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .map((b) => (typeof (b as { text?: unknown })?.text === "string" ? (b as { text: string }).text : ""))
+        .join("\n");
+    }
+    return "";
+  }
+  return "";
+}
 
 /** Short model name: "minimax/MiniMax-M3" → "MiniMax-M3". */
 function shortModel(_provider: string, model: string): string {

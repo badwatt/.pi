@@ -61,6 +61,7 @@ export function markModelFailed(
   model: string,
   now: number,
   code?: string,
+  billingCooldownMs?: number,
 ): void {
   const key = modelKey(provider, model);
   const prev = cooldowns.get(key);
@@ -69,7 +70,12 @@ export function markModelFailed(
     (prev?.attempts ?? 0) + 1,
     is4xx ? COOLDOWN_START_ATTEMPTS_4XX : 1,
   );
-  const backoff = Math.min(COOLDOWN_BASE_MS * 4 ** (attempts - 1), COOLDOWN_MAX_MS);
+  // Credit/balance exhaustion (402) is not a rate window: the account stays
+  // empty until someone tops it up, so probe it on the billing horizon rather
+  // than every 16 minutes. Any other code keeps the exponential ladder.
+  const backoff = code === "402" && billingCooldownMs !== undefined
+    ? billingCooldownMs
+    : Math.min(COOLDOWN_BASE_MS * 4 ** (attempts - 1), COOLDOWN_MAX_MS);
   cooldowns.set(key, { until: now + backoff, attempts });
 }
 
@@ -182,10 +188,28 @@ export function findFailoverModel(
   now: number,
   skipKey?: string,
 ): { provider: string; modelId: string; tier: Tier } | null {
+  return listFailoverCandidates(tier, config, modelRegistry, cooldowns, now, skipKey)[0] ?? null;
+}
+
+/**
+ * Every healthy candidate of a tier, in priority order. Same filters as
+ * `findFailoverModel` (skip one key, skip cooldowns, must exist in the
+ * registry), but the whole list — the judge-picked failover needs the
+ * alternatives, not just the first one.
+ */
+export function listFailoverCandidates(
+  tier: Tier,
+  config: ShiftRouterConfig,
+  modelRegistry: { find: (p: string, m: string) => unknown } | undefined,
+  cooldowns: CooldownMap | undefined,
+  now: number,
+  skipKey?: string,
+): { provider: string; modelId: string; tier: Tier }[] {
   const tierConfig = config.tiers?.[tier];
-  if (!tierConfig?.models?.length || !modelRegistry?.find) return null;
+  if (!tierConfig?.models?.length || !modelRegistry?.find) return [];
 
   const sorted = [...tierConfig.models].sort((a, b) => a.priority - b.priority);
+  const healthy: { provider: string; modelId: string; tier: Tier }[] = [];
 
   for (const ref of sorted) {
     if (ref.provider === undefined || ref.model === undefined) continue;
@@ -193,14 +217,89 @@ export function findFailoverModel(
     if (isModelInCooldown(cooldowns, ref.provider, ref.model, now)) continue;
     try {
       if (modelRegistry.find(ref.provider, ref.model)) {
-        return { provider: ref.provider, modelId: ref.model, tier };
+        healthy.push({ provider: ref.provider, modelId: ref.model, tier });
       }
     } catch {
       continue;
     }
   }
 
-  return null;
+  return healthy;
+}
+
+// ── Judge-picked failover (fork-local) ────────────────────────────
+
+/** Question id the replacement model is asked under. */
+export const FAILOVER_QUESTION = "next_model";
+
+/** One model the judge may pick as the replacement. */
+export interface FailoverCandidate {
+  provider: string;
+  modelId: string;
+  /** Cost per 1M input tokens, when the catalog knows it. */
+  cost?: number;
+  contextWindow?: number;
+}
+
+/** Structured shape of the failover question (pi's ClassifierContext). */
+export interface FailoverContextLike {
+  state: { prompt: string; failed_model: string; failure: string };
+  questions: {
+    next_model: { type: "choice"; instructions: string; criteria: Record<string, string> };
+  };
+}
+
+/** Criterion text for one candidate — what the judge sees when choosing. */
+export function describeFailoverCandidate(c: FailoverCandidate): string {
+  const price = typeof c.cost === "number" ? `$${c.cost.toFixed(2)} per 1M input tokens` : "price unknown";
+  const ctx = typeof c.contextWindow === "number" ? `, ${Math.floor(c.contextWindow / 1000)}k context` : "";
+  return `${c.provider}/${c.modelId} — ${price}${ctx}`;
+}
+
+/**
+ * Build the failover choice: which healthy model should finish THIS task, now
+ * that `failed` is out of rotation. Keys are `provider/model` refs, so the
+ * answer maps back without positional guessing.
+ */
+export function buildFailoverContext(
+  prompt: string,
+  failed: { provider: string; model: string; code: string },
+  candidates: readonly FailoverCandidate[],
+): FailoverContextLike {
+  const criteria: Record<string, string> = {};
+  for (const c of candidates) criteria[modelKey(c.provider, c.modelId)] = describeFailoverCandidate(c);
+  return {
+    state: {
+      prompt: prompt.slice(0, 16_000),
+      failed_model: modelKey(failed.provider, failed.model),
+      failure: failed.code,
+    },
+    questions: {
+      next_model: {
+        type: "choice",
+        instructions:
+          "The model in `failed_model` just became unavailable (`failure`) while working on `prompt`. " +
+          "Pick the model from the criteria that is most likely to finish this task well: prefer capability " +
+          "for complex, ambiguous or large-context work, and the cheaper model when the task is routine.",
+        criteria,
+      },
+    },
+  };
+}
+
+/** The judge's pick, or null when the answer is not one of `keys`. */
+export function mapFailoverChoice(
+  raw: { stopReason?: string; answers?: Record<string, unknown> } | null | undefined,
+  keys: readonly string[],
+): string | null {
+  try {
+    if (!raw || raw.stopReason !== "stop") return null;
+    const answer = raw.answers?.[FAILOVER_QUESTION] as { type?: string; choice?: unknown } | undefined;
+    if (!answer || answer.type !== "choice" || typeof answer.choice !== "string") return null;
+    return keys.includes(answer.choice) ? answer.choice : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
