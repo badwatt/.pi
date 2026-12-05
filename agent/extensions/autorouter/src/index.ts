@@ -27,6 +27,7 @@ import {
   hasActivity,
   noteActivity,
   renderChangeSummary,
+  treeFingerprint,
   type WorkerActivity,
 } from "./changes.js";
 import { askForReview, buildReviewContext, reviewPolicy } from "./review.js";
@@ -82,6 +83,14 @@ interface Runtime {
   piDefaults: PiDefaults | null;
   /** What the worker did this task, for the review decision. */
   activity: WorkerActivity;
+  /**
+   * Fingerprint of the tree before this task's first request, started (not
+   * awaited) so it captures the pre-work state without adding latency.
+   */
+  treeBaseline: Promise<string | null> | null;
+  /** Fingerprint of the tree state already reviewed, so a diff is never
+   * reviewed twice. */
+  reviewedTree: string | null;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -97,6 +106,8 @@ export default function autorouter(pi: ExtensionAPI): void {
     log: false,
     piDefaults: null,
     activity: emptyActivity(),
+    treeBaseline: null,
+    reviewedTree: null,
   };
 
   const log = (message: string): void => {
@@ -232,18 +243,33 @@ export default function autorouter(pi: ExtensionAPI): void {
   }
 
   /**
-   * The change block handed to a review prompt.
+   * Fingerprint the working tree CONTENT: `git diff` plus untracked files.
+   *
+   * Deliberately not `git status` alone: the index flips when a commit is made,
+   * and a commit is not a change to the code under review.
+   */
+  function fingerprintTree(cwd: string, paths: readonly string[]): Promise<string | null> {
+    const scope = paths.length > 0 ? ["--", ...paths] : [];
+    return Promise.all([
+      gitOutput(cwd, ["diff", ...scope]),
+      gitOutput(cwd, ["ls-files", "--others", "--exclude-standard", ...scope]),
+    ]).then(([diff, untracked]) => treeFingerprint(diff, untracked));
+  }
+
+  /**
+   * The change block handed to a review prompt, scoped to THIS task.
    *
    * The tool ledger is the reliable half (it is what tells "nothing changed"
-   * from "something changed"); git adds the detail and is allowed to fail — a
-   * session outside a repo still reviews, it just sees less.
+   * from "something changed"), and it is also the scope: unscoped git would
+   * show a previous task's leftovers as if the worker had made them.
    */
   async function collectChanges(ctx: any, activity: WorkerActivity): Promise<string> {
     const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
+    const scope = activity.files.length > 0 ? ["--", ...activity.files] : [];
     const [status, stat, diff] = await Promise.all([
-      gitOutput(cwd, ["status", "--short"]),
-      gitOutput(cwd, ["diff", "--stat"]),
-      gitOutput(cwd, ["diff"]),
+      gitOutput(cwd, ["status", "--short", ...scope]),
+      gitOutput(cwd, ["diff", "--stat", ...scope]),
+      gitOutput(cwd, ["diff", ...scope]),
     ]);
     return renderChangeSummary({ activity, status, stat, diff });
   }
@@ -299,6 +325,13 @@ export default function autorouter(pi: ExtensionAPI): void {
     // start the activity ledger from scratch.
     recordTask(rt.state, event.prompt);
     rt.activity = emptyActivity();
+    rt.reviewedTree = null;
+    // Started here, NOT awaited: this must capture the tree before the worker
+    // touches it, and it must not add latency to the turn. Scoped to nothing
+    // yet (the ledger is empty), so it is the whole working tree — which is what
+    // "did anything change during this task" needs as a baseline.
+    const baselineCwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
+    rt.treeBaseline = fingerprintTree(baselineCwd, []);
 
     const worker = resolveRole("worker", ctx);
     if (!worker) {
@@ -621,12 +654,20 @@ export default function autorouter(pi: ExtensionAPI): void {
     // changes; a worker that changed NOTHING is reviewed without asking, since
     // no model can be consulted about work that does not exist.
     if (rt.state.phase === "work" && rt.state.rounds < rt.state.maxRounds) {
+      const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
+      const currentTree = await fingerprintTree(cwd, []);
+      const baseline = (await rt.treeBaseline) ?? null;
+      // Only meaningful when we could read the tree at all.
+      const treeChanged = currentTree !== null && baseline !== null && currentTree !== baseline;
       const decision = reviewPolicy({
-        changed: hasActivity(rt.activity),
+        edited: rt.activity.files.length > 0,
+        commandsOnly: rt.activity.files.length === 0 && hasActivity(rt.activity),
+        treeChanged,
         complex: rt.state.boss !== null,
         filesTouched: rt.activity.files.length,
         simpleMinFiles: rt.config.routing.review?.simpleMinFiles ?? 0,
         onComplex: rt.config.routing.review?.onComplex ?? true,
+        alreadyReviewed: rt.reviewedTree !== null && rt.reviewedTree === currentTree,
       });
       if (decision !== "skip") {
         const changeSummary = await collectChanges(ctx, rt.activity);
@@ -654,6 +695,9 @@ export default function autorouter(pi: ExtensionAPI): void {
         if (wanted) {
           const boss = resolveRole("boss", ctx);
           if (boss && (await switchRole(boss, ctx, bossToolSet())) && startChangeReview(rt.state, boss, changeSummary)) {
+            // Remember WHICH tree was reviewed, so an unchanged diff is never
+            // sent to the boss a second time.
+            rt.reviewedTree = currentTree;
             updateStatus(ctx);
             pi.sendMessage(
               {

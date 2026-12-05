@@ -7,6 +7,7 @@ import {
   noteActivity,
   renderChangeSummary,
   touchedPaths,
+  treeFingerprint,
   truncate,
 } from "../src/changes.ts";
 
@@ -77,4 +78,17 @@ test("a long diff is truncated rather than shipped whole", () => {
   assert.ok(out.length < long.length);
   assert.match(out, /truncated/);
   assert.equal(truncate("short"), "short");
+});
+
+test("the fingerprint tells content apart from index and HEAD", () => {
+  // Same bytes -> same identity, whatever the surrounding whitespace noise.
+  assert.equal(treeFingerprint("diff a", "new.ts"), treeFingerprint("diff a", "new.ts"));
+  // A commit flips the index, not the content: `git diff` stays put, so the
+  // fingerprint must not move either.
+  assert.equal(treeFingerprint("diff a", null), treeFingerprint("diff a", ""));
+  // New content is a new identity.
+  assert.notEqual(treeFingerprint("diff a", null), treeFingerprint("diff b", null));
+  assert.notEqual(treeFingerprint(null, null), treeFingerprint("", null));
+  // Unreadable tree: null, so the caller falls back to the ledger.
+  assert.equal(treeFingerprint(null, null), null);
 });

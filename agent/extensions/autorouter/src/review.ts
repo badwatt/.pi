@@ -72,8 +72,12 @@ export function buildReviewContext(task: string, plan: string, changes: string):
 export type ReviewDecision = "review-now" | "ask-model" | "skip";
 
 export interface PolicyInput {
-  /** The worker touched a file or ran a command. */
-  changed: boolean;
+  /** A file was edited or written through a tool. */
+  edited: boolean;
+  /** Commands ran, but no file was edited through a tool. */
+  commandsOnly: boolean;
+  /** The working tree content changed since the task began. */
+  treeChanged: boolean;
   /** The turn started on the boss, i.e. the classifier called the task complex. */
   complex: boolean;
   /** Files the worker edited, for the simple-task threshold. */
@@ -82,16 +86,27 @@ export interface PolicyInput {
   simpleMinFiles: number;
   /** Ask about complex tasks at all. */
   onComplex: boolean;
+  /** This exact tree state has already been reviewed in this task. */
+  alreadyReviewed: boolean;
 }
 
 /**
  * The deterministic half of the decision: when to consult the model, when to
  * review regardless, and when to leave it alone.
+ *
+ * The order matters:
+ *   - A tree already reviewed is skipped: reviewing the same diff twice adds
+ *     nothing and spends a boss turn to say so.
+ *   - A worker that touched nothing at all is a silent no-op: exactly the
+ *     failure no model can be asked about, so it is reviewed outright.
+ *   - A worker that only ran commands is NOT necessarily a change. `bash` covers
+ *     `ls` and `sed -i` alike, so the tree decides: nothing written, nothing to
+ *     review. That is what kept flagging administrative tasks (commits, moves).
  */
 export function reviewPolicy(input: PolicyInput): ReviewDecision {
-  // Nothing changed and the task asked for changes: a silent no-op is exactly
-  // the failure no model can detect from the prompt.
-  if (!input.changed) return "review-now";
+  if (input.alreadyReviewed) return "skip";
+  if (!input.edited && !input.commandsOnly) return "review-now";
+  if (!input.edited && !input.treeChanged) return "skip";
   if (input.complex) return input.onComplex ? "ask-model" : "skip";
   if (input.simpleMinFiles > 0 && input.filesTouched >= input.simpleMinFiles) return "ask-model";
   return "skip";

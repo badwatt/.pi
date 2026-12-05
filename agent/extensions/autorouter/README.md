@@ -17,7 +17,7 @@ prompt ──► classifier (decision model)
 - **Worker** runs with the session's own tool set (baseline captured at `session_start`), so it writes and tests as usual.
 - **Classifier** asks one `choice` question per turn (`direct` or `plan`). Below `routing.minConfidence`, or when no classifier answers, it plans: a cheap read-only boss turn costs less than a worker run in the wrong direction.
 - **Review on failure**: when the worker's last tool result is an error, the boss gets one review turn, capped by `routing.maxRounds`. A later success clears the failure flag, so a single stumble does not trigger a review.
-- **Review of the changes** (no failure involved): when the worker finishes clean, the decision model answers one yes/no question about the changes, and the boss reviews when the answer is yes, doubtful, or missing. A worker that changed **nothing** is reviewed without asking anyone — no model can be consulted about work that does not exist. The review prompt carries the request, the plan, the files the worker edited, `git status --short`, `git diff --stat` and the diff, so the boss judges instead of hunting with `read`/`grep`.
+- **Review of the changes** (no failure involved): when the worker finishes clean, the decision model answers one yes/no question about the changes, and the boss reviews when the answer is yes, doubtful, or missing. A worker that changed **nothing** is reviewed without asking anyone — no model can be consulted about work that does not exist. The review prompt carries the request, the plan, the files the worker edited, `git status --short`, `git diff --stat` and the diff, so the boss judges instead of hunting with `read`/`grep`. Only the files this task touched: an unscoped `git status` would show a previous task's leftovers as if the worker had made them. A diff that was already reviewed is not reviewed twice.
 - **Restores your model and tools** when the task ends.
 - **Failover**: a credit/rate error on the role model benches it for the billing horizon and continues the same task on the next model of that role's chain, once per run.
 
@@ -48,6 +48,7 @@ prompt ──► classifier (decision model)
 - A model may appear in both chains: the phases then differ only in tool set and instruction, which is all the boss/worker split needs.
 - `classifier.mode: "off"` plans every turn. `models: []` behaves the same way.
 - `routing.review` decides when a *clean* worker run is reviewed: `onComplex` (default `true`) asks the decision model about tasks that started on the boss; `simpleMinFiles` (default `0`, off) also asks about simple tasks that edited that many files or more. `confidence` (default `0.7`) is how sure a "no" must be before it is believed — below it the answer counts as doubtful and the review happens anyway. It has its own bar because the effort threshold (0.5) would accept a coin flip.
+- **Commands alone are not a change.** The review is triggered by files edited through `edit`/`write`; a worker that only ran commands is reviewed only when the working tree actually changed (so `sed -i` counts, and a `git commit` does not). That is what stopped administrative tasks from being sent off for a code review.
 - The parked model used when a task is interrupted lives in `~/.cache/.pi/autorouter/state.json`; it is consumed (deleted) when the next session reads it.
 
 ## Commands and the menu

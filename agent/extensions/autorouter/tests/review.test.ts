@@ -7,23 +7,47 @@ import {
 } from "../src/review.ts";
 
 const policy = (over: Partial<Parameters<typeof reviewPolicy>[0]> = {}) =>
-  reviewPolicy({ changed: true, complex: true, filesTouched: 2, simpleMinFiles: 0, onComplex: true, ...over });
+  reviewPolicy({
+    edited: true,
+    commandsOnly: false,
+    treeChanged: true,
+    complex: true,
+    filesTouched: 2,
+    simpleMinFiles: 0,
+    onComplex: true,
+    alreadyReviewed: false,
+    ...over,
+  });
 
-test("a worker that changed nothing is reviewed without asking anyone", () => {
+test("a worker that touched nothing at all is reviewed without asking anyone", () => {
   // No model can be consulted about work that does not exist.
-  assert.equal(policy({ changed: false }), "review-now");
-  assert.equal(policy({ changed: false, complex: false }), "review-now");
-  assert.equal(policy({ changed: false, onComplex: false }), "review-now");
+  assert.equal(policy({ edited: false, commandsOnly: false, treeChanged: false }), "review-now");
+  assert.equal(policy({ edited: false, commandsOnly: false, complex: false }), "review-now");
+  assert.equal(policy({ edited: false, commandsOnly: false, onComplex: false }), "review-now");
 });
 
-test("a complex task asks the decision model", () => {
+test("commands alone are not a change: the tree decides", () => {
+  // The false positive this rule exists for: a commit or a move runs git, edits
+  // no file through a tool, and used to be sent off for a code review.
+  assert.equal(policy({ edited: false, commandsOnly: true, treeChanged: false }), "skip");
+  // `sed -i` and redirections DO change the tree, and that is a real change.
+  assert.equal(policy({ edited: false, commandsOnly: true, treeChanged: true }), "ask-model");
+});
+
+test("an already-reviewed tree is never reviewed twice", () => {
+  assert.equal(policy({ alreadyReviewed: true }), "skip");
+  assert.equal(policy({ alreadyReviewed: true, edited: false, commandsOnly: false }), "skip");
+  assert.equal(policy({ alreadyReviewed: true, treeChanged: true }), "skip");
+});
+
+test("a complex task with edited files asks the decision model", () => {
   assert.equal(policy(), "ask-model");
   assert.equal(policy({ complex: true }), "ask-model");
 });
 
 test("complex review can be turned off; nothing-changed still reviews", () => {
   assert.equal(policy({ onComplex: false }), "skip");
-  assert.equal(policy({ onComplex: false, changed: false }), "review-now");
+  assert.equal(policy({ onComplex: false, edited: false, commandsOnly: false }), "review-now");
 });
 
 test("simple tasks are skipped by default", () => {

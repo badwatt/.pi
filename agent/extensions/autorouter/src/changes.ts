@@ -56,6 +56,24 @@ export function noteActivity(activity: WorkerActivity, toolName: string, input: 
 export const hasActivity = (activity: WorkerActivity): boolean =>
   activity.files.length > 0 || activity.ranCommands;
 
+import { createHash } from "node:crypto";
+
+/**
+ * Identity of the working tree's CONTENT (not the index, not HEAD).
+ *
+ * Two uses, and both need "the bytes on disk", not "what git has recorded":
+ *   - telling whether commands actually wrote something (`sed -i` changes this;
+ *     `git commit` does not), and
+ *   - telling whether the diff under review is the one already reviewed.
+ *
+ * null means "could not read it" (no git, not a repo): the caller must then
+ * fall back to the tool ledger rather than guess.
+ */
+export function treeFingerprint(diff: string | null, untracked: string | null): string | null {
+  if (diff === null && untracked === null) return null;
+  return createHash("sha1").update(`${diff ?? ""}\u0000${untracked ?? ""}`).digest("hex");
+}
+
 /** Keep a diff readable: the prompt pays for every character it carries. */
 export const MAX_DIFF_CHARS = 4_000;
 
