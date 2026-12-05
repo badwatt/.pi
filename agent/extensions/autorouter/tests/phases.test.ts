@@ -4,6 +4,7 @@ import {
   createState,
   finish,
   handoffToWork,
+  markAnswered,
   needsReview,
   phaseForEffort,
   recordToolResult,
@@ -78,4 +79,33 @@ test("finish resets the phase but keeps the round count for the log", () => {
   assert.equal(s.phase, "idle");
   assert.equal(s.failedInWork, false);
   assert.equal(s.rounds, 1);
+});
+
+test("answered distinguishes \"needs no code\" from \"forgot to delegate\"", () => {
+  const s = createState(2);
+  assert.equal(s.answered, false);
+  startPlan(s, boss);
+  markAnswered(s);
+  assert.equal(s.answered, true);
+});
+
+test("a new phase clears the answered flag", () => {
+  const s = createState(2);
+  startPlan(s, boss);
+  markAnswered(s);
+  // Handing over to the worker: the boss's answer no longer describes the run.
+  handoffToWork(s, worker, "task");
+  assert.equal(s.answered, false);
+
+  markAnswered(s);
+  startWork(s, worker);
+  assert.equal(s.answered, false);
+
+  const r = createState(2);
+  startPlan(r, boss);
+  handoffToWork(r, worker, "task");
+  r.failedInWork = true;
+  markAnswered(r);
+  startReview(r, boss);
+  assert.equal(r.answered, false);
 });

@@ -22,7 +22,7 @@ import {
   type Cooldowns,
 } from "./chains.js";
 import { classifyEffort, resolveClassifiers } from "./classifier.js";
-import { loadConfig, saveConfig, type LoadedConfig } from "./config.js";
+import { loadConfig, saveConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
   createState,
   finish,
@@ -33,11 +33,13 @@ import {
   startPlan,
   startReview,
   startWork,
+  markAnswered,
   type AutoState,
 } from "./phases.js";
-import { HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { HANDOFF_TOOL, ANSWER_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
 import { describeState, statusLabel } from "./status.js";
 import { createConfigMenu } from "./tui/menu.js";
+import { sharedModels } from "./validate.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel, RoleModel } from "./types.js";
 
 /** Tools a boss phase must never have: the worker's write path. */
@@ -55,6 +57,8 @@ interface Runtime {
   baselineTools: string[];
   /** One failover continuation per run: a retry loop must not be unbounded. */
   retryQueued: boolean;
+  /** One automatic handoff per task: the boss cannot strand a plan twice. */
+  autoHandoffDone: boolean;
   statusBar: boolean;
   log: boolean;
 }
@@ -67,6 +71,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     cooldowns: new Map(),
     baselineTools: [],
     retryQueued: false,
+    autoHandoffDone: false,
     statusBar: true,
     log: false,
   };
@@ -74,6 +79,25 @@ export default function autorouter(pi: ExtensionAPI): void {
   const log = (message: string): void => {
     if (rt.log) console.warn(`[autorouter] ${message}`);
   };
+
+  /**
+   * Run a hook body; a throw must never become an uncaughtException in pi.
+   *
+   * These handlers run inside pi's own loops: an exception there ends the
+   * process, not the turn. A router bug must degrade to "did nothing this
+   * time", which is recoverable, not to a dead session.
+   */
+  const guarded = (name: string, fn: (...args: any[]) => unknown) =>
+    async (...args: any[]): Promise<unknown> => {
+      try {
+        return await fn(...args);
+      } catch (err) {
+        console.warn(
+          `[autorouter] ${name} failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return undefined;
+      }
+    };
 
   const registry = (ctx: any): ModelRegistryLike | undefined => ctx?.modelRegistry;
   const now = (): number => Date.now();
@@ -84,10 +108,10 @@ export default function autorouter(pi: ExtensionAPI): void {
     return new Set((all ?? []).map((t) => t?.name ?? "").filter(Boolean));
   }
 
-  /** Boss tools: read-only inspectors the session knows, plus the handoff. */
+  /** Boss tools: read-only inspectors the session knows, plus the two exits. */
   function bossToolSet(): string[] {
     const known = availableTools(typeof pi.getAllTools === "function" ? (pi.getAllTools() as any) : []);
-    return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL];
+    return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL, ANSWER_TOOL];
   }
 
   const workerToolSet = (): string[] => [...rt.baselineTools];
@@ -127,7 +151,11 @@ export default function autorouter(pi: ExtensionAPI): void {
   async function finishTask(ctx: any): Promise<void> {
     finish(rt.state);
     rt.retryQueued = false;
+    rt.autoHandoffDone = false;
     applyTools(rt.baselineTools);
+    // The parked model exists to survive an interruption; a clean end has
+    // nothing to recover, so the file goes away.
+    await clearUserModel();
     const own = rt.state.userModel;
     if (own) {
       const model = registry(ctx)?.find?.(own.provider, own.modelId);
@@ -159,7 +187,7 @@ export default function autorouter(pi: ExtensionAPI): void {
 
   // ── Session lifecycle ─────────────────────────────────────────
 
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", guarded("session_start", async (_event, ctx) => {
     const loaded: LoadedConfig = await loadConfig(ctx.cwd).catch(() => ({
       config: rt.config,
       source: "user" as const,
@@ -170,17 +198,20 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.statusBar = rt.config.ux.statusBar;
     rt.log = rt.config.ux.log;
     rt.cooldowns = new Map();
-    const own: RoleModel | null = ctx.model
+    // A restart mid-task leaves the worker as `ctx.model`; prefer the model
+    // parked before the task started, and always consume the file.
+    const saved = await takeUserModel();
+    const own: RoleModel | null = saved ?? (ctx.model
       ? { provider: ctx.model.provider, modelId: ctx.model.id ?? ctx.model.modelId }
-      : null;
+      : null);
     rt.state = createState(rt.config.routing.maxRounds, own);
-    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => name !== HANDOFF_TOOL);
+    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => name !== HANDOFF_TOOL && name !== ANSWER_TOOL);
     updateStatus(ctx);
-  });
+  }));
 
   // ── Per-turn routing ──────────────────────────────────────────
 
-  pi.on("before_agent_start", async (event, ctx) => {
+  pi.on("before_agent_start", guarded("before_agent_start", async (event, ctx) => {
     if (!rt.config.enabled) return;
 
     // A follow-up run (review or failover retry) keeps the phase it was queued
@@ -194,6 +225,10 @@ export default function autorouter(pi: ExtensionAPI): void {
     }
 
     if (!event.prompt?.trim()) return;
+
+    // Park the user's own model before this task switches it, so a restart
+    // mid-task does not hand the worker the "user model" identity.
+    if (rt.state.userModel) await saveUserModel(rt.state.userModel);
 
     const worker = resolveRole("worker", ctx);
     if (!worker) {
@@ -229,11 +264,12 @@ export default function autorouter(pi: ExtensionAPI): void {
       }
     }
     rt.retryQueued = false;
+    rt.autoHandoffDone = false;
     updateStatus(ctx);
     if (rt.config.ux.toast && verdict.effort === "plan") {
       ctx.ui.notify(`autorouter: 🧠 planning on ${rt.state.boss?.modelId ?? "?"}`, "info");
     }
-  });
+  }));
 
   // ── Phase instruction, per request ───────────────────────────
   //
@@ -241,7 +277,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // the request rather than to the run. Pi rebuilds the payload per request, so
   // this appends exactly once each time.
 
-  pi.on("before_provider_request", (event: any) => {
+  pi.on("before_provider_request", guarded("before_provider_request", (event: any) => {
     if (!rt.config.enabled || rt.state.phase === "idle") return;
     const payload = event?.payload;
     if (!payload || !Array.isArray(payload.messages)) return;
@@ -253,11 +289,11 @@ export default function autorouter(pi: ExtensionAPI): void {
     const messages = [...payload.messages];
     messages[index] = { ...messages[index], content: `${base}\n\n${instruction}` };
     return { ...payload, messages };
-  });
+  }));
 
   // ── Read-only gate ───────────────────────────────────────────
 
-  pi.on("tool_call", async (event: any) => {
+  pi.on("tool_call", guarded("tool_call", async (event: any) => {
     if (!rt.config.enabled) return;
     if (!isReadOnlyPhase(rt.state)) return;
     if (!BOSS_BLOCKED.has(event?.toolName)) return;
@@ -265,11 +301,11 @@ export default function autorouter(pi: ExtensionAPI): void {
       block: true,
       reason:
         `The boss phase is read-only (autorouter): ${event.toolName} is disabled. ` +
-        `Call ${HANDOFF_TOOL} with a task the worker can execute, or answer with the plan.`,
+        `Call ${HANDOFF_TOOL} with a task the worker can execute, or answer with ${ANSWER_TOOL}.`,
     };
-  });
+  }));
 
-  pi.on("tool_result", async (event: any) => {
+  pi.on("tool_result", guarded("tool_result", async (event: any) => {
     if (!rt.config.enabled || rt.state.phase !== "work") return;
     const text = Array.isArray(event?.content)
       ? event.content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n")
@@ -277,7 +313,7 @@ export default function autorouter(pi: ExtensionAPI): void {
         ? event.content
         : "";
     recordToolResult(rt.state, event?.isError === true, text.slice(0, 500));
-  });
+  }));
 
   // ── Handoff tool ─────────────────────────────────────────────
 
@@ -303,46 +339,85 @@ export default function autorouter(pi: ExtensionAPI): void {
       required: ["task"],
     } as never,
     async execute(_toolCallId: string, params: { task?: string }, _signal: unknown, _onUpdate: unknown, ctx: any) {
-      const task = typeof params?.task === "string" ? params.task.trim() : "";
-      if (!task) {
-        return { content: [{ type: "text", text: "delegate_to_worker needs a non-empty task." }], isError: true };
-      }
-      if (rt.state.phase !== "plan" && rt.state.phase !== "review") {
-        return { content: [{ type: "text", text: "Not in a boss phase: nothing to delegate." }], isError: true };
-      }
-      const worker = resolveRole("worker", ctx);
-      if (!worker) {
+      try {
+        const task = typeof params?.task === "string" ? params.task.trim() : "";
+        if (!task) {
+          return { content: [{ type: "text", text: "delegate_to_worker needs a non-empty task." }], isError: true };
+        }
+        if (rt.state.phase !== "plan" && rt.state.phase !== "review") {
+          return { content: [{ type: "text", text: "Not in a boss phase: nothing to delegate." }], isError: true };
+        }
+        const worker = resolveRole("worker", ctx);
+        if (!worker) {
+          return {
+            content: [{ type: "text", text: "No worker model is available (check the chain and its auth)." }],
+            isError: true,
+          };
+        }
+        if (!(await switchRole(worker, ctx, workerToolSet()))) {
+          return {
+            content: [{ type: "text", text: `Could not switch to ${worker.provider}/${worker.modelId}.` }],
+            isError: true,
+          };
+        }
+        handoffToWork(rt.state, worker, task);
+        updateStatus(ctx);
+        log(`handoff → ${worker.provider}/${worker.modelId} (${task.length} chars)`);
         return {
-          content: [{ type: "text", text: "No worker model is available (check the chain and its auth)." }],
+          content: [
+            {
+              type: "text",
+              text:
+                `Handed off. You are now the WORKER (${worker.provider}/${worker.modelId}) with write access. ` +
+                "Implement the task above and verify it.",
+            },
+          ],
+          details: { worker: `${worker.provider}/${worker.modelId}` },
+        };
+      } catch (err) {
+        // A tool that throws is an uncaughtException too.
+        return {
+          content: [
+            { type: "text", text: `delegate_to_worker failed: ${err instanceof Error ? err.message : String(err)}` },
+          ],
           isError: true,
         };
       }
-      if (!(await switchRole(worker, ctx, workerToolSet()))) {
-        return {
-          content: [{ type: "text", text: `Could not switch to ${worker.provider}/${worker.modelId}.` }],
-          isError: true,
-        };
-      }
-      handoffToWork(rt.state, worker, task);
-      updateStatus(ctx);
-      log(`handoff → ${worker.provider}/${worker.modelId} (${task.length} chars)`);
+    },
+  } as never);
+
+  pi.registerTool({
+    name: ANSWER_TOOL,
+    label: "Answer without code",
+    description:
+      "End a boss turn when the request needs no code change: a question, an explanation, a review, or a decision already made. State the answer in plain text, then call this.",
+    promptSnippet: "Close the turn when no code change is needed",
+    promptGuidelines: [
+      `Use ${ANSWER_TOOL} instead of ${HANDOFF_TOOL} when the request needs no code change, so the run knows the boss is finished.`,
+    ],
+    defaultActive: false,
+    parameters: {
+      type: "object",
+      properties: {
+        reason: {
+          type: "string",
+          description: "Short reason no code change is needed (e.g. \"answered a question\").",
+        },
+      },
+      required: [],
+    } as never,
+    async execute(_toolCallId: string, params: { reason?: string }, _signal: unknown, _onUpdate: unknown) {
+      markAnswered(rt.state);
+      log(`boss answered without code (${params?.reason ?? "no reason"})`);
       return {
-        content: [
-          {
-            type: "text",
-            text:
-              `Handed off. You are now the WORKER (${worker.provider}/${worker.modelId}) with write access. ` +
-              "Implement the task above and verify it.",
-          },
-        ],
-        details: { worker: `${worker.provider}/${worker.modelId}` },
+        content: [{ type: "text", text: "Noted: no code change needed. Your answer above is final." }],
       };
     },
   } as never);
 
   // ── End of run: review on failure, restore when done ─────────
 
-  pi.on("agent_end", async (event: any, ctx) => {
+  pi.on("agent_end", guarded("agent_end", async (event: any, ctx) => {
     if (!rt.config.enabled) return;
 
     // A provider error on the role model: cool it down, try the next in the
@@ -404,9 +479,37 @@ export default function autorouter(pi: ExtensionAPI): void {
       }
     }
 
+    // A plan the boss never handed over would end the run with no code written
+    // and no explanation. Take the plan as the worker's task instead: a boss
+    // that forgot to delegate must not silently do nothing.
+    if (rt.state.phase === "plan" && !rt.state.answered && !rt.autoHandoffDone) {
+      const worker = resolveRole("worker", ctx);
+      const text = lastAssistantText((event as any).messages ?? []);
+      if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
+        rt.autoHandoffDone = true;
+        handoffToWork(rt.state, worker, text || "Implement the plan above.");
+        updateStatus(ctx);
+        log("boss did not delegate — handing the plan to the worker automatically");
+        if (rt.config.ux.toast) {
+          ctx.ui.notify("autorouter: 🦾 boss did not delegate — worker continuing with its plan", "warning");
+        }
+        pi.sendMessage(
+          {
+            customType: "autorouter-autohandoff",
+            content:
+              "The boss produced this plan and did not delegate. Implement it:" +
+              (text ? `\n\n${text}` : " (see the plan above)"),
+            display: false,
+          },
+          { deliverAs: "followUp", triggerTurn: true },
+        );
+        return;
+      }
+    }
+
     // Plan without a delegation, a finished review, a healthy worker: done.
     await finishTask(ctx);
-  });
+  }));
 
   // ── Commands ─────────────────────────────────────────────────
 
@@ -468,6 +571,13 @@ export default function autorouter(pi: ExtensionAPI): void {
     if (rt.configPath) await saveConfig(saved, rt.configPath).catch(() => undefined);
     updateStatus(ctx);
     ctx.ui.notify(`autorouter: configuration saved to ${rt.configPath}`, "info");
+    const shared = sharedModels(saved);
+    if (shared.length > 0) {
+      ctx.ui.notify(
+        `autorouter: ⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`,
+        "warning",
+      );
+    }
   }
 
   pi.registerCommand("autorouter", {
@@ -488,9 +598,13 @@ export default function autorouter(pi: ExtensionAPI): void {
       if (arg === "status") {
         const boss = rt.config.boss.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
         const worker = rt.config.worker.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
+        const shared = sharedModels(rt.config);
         ctx.ui.notify(
-          `autorouter: ${rt.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(rt.state)}`,
-          "info",
+          `autorouter: ${rt.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(rt.state)}` +
+            (shared.length > 0
+              ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
+              : ""),
+          shared.length > 0 ? "warning" : "info",
         );
         return;
       }
@@ -519,6 +633,28 @@ export default function autorouter(pi: ExtensionAPI): void {
       ctx.ui.notify("autorouter: usage /autorouter [status|on|off|boss <p/m>|worker <p/m>]", "info");
     },
   });
+}
+
+/**
+ * Text of the last assistant message.
+ *
+ * Used when the boss produced a plan but never delegated: that message *is* the
+ * plan, and it becomes the worker's task. Content may be a string or blocks.
+ */
+function lastAssistantText(messages: unknown[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string; content?: unknown } | undefined;
+    if (!m || typeof m !== "object" || m.role !== "assistant") continue;
+    if (typeof m.content === "string") return m.content.trim();
+    if (Array.isArray(m.content)) {
+      return m.content
+        .map((b) => (typeof (b as { text?: unknown })?.text === "string" ? (b as { text: string }).text : ""))
+        .join("\n")
+        .trim();
+    }
+    return "";
+  }
+  return "";
 }
 
 /** The last assistant message, when it ended in a provider error. */

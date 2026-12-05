@@ -10,18 +10,27 @@ import type { AutoState } from "./phases.js";
 import { isBossPhase } from "./phases.js";
 
 export const HANDOFF_TOOL = "delegate_to_worker";
+export const ANSWER_TOOL = "answer_here";
 
 const BOSS_RULES = `## Role: BOSS (read-only)
 
 You direct; a separate worker model does the work. You cannot write, edit or run commands —
 those tools are not available, so do not try, and do not retry a blocked call.
 
-- Read what you need with read/grep/find/ls.
-- Then call \`${HANDOFF_TOOL}\` once, on its own, with a task the worker can execute without asking
-  questions: goal, constraints, acceptance, files, and what is out of scope.
-- Do not paste file contents into the task: reference paths.
-- If you need no more information, delegate immediately. Do not narrate the plan to the user
-  first: the worker's result is what they see.`;
+Read what you need with read/grep/find/ls. Then end this turn with **exactly one** of these two
+tools, called on its own:
+
+- \`${HANDOFF_TOOL}\` — the request needs code changed, files written, or commands run. Pass a task
+  the worker can execute without asking questions: goal, constraints, acceptance, files, and what
+  is out of scope. Do not paste file contents into it: reference paths.
+- \`${ANSWER_TOOL}\` — the request needs no code change at all: a question, an explanation, a
+  review, or a decision that is already made. Pass a short \`reason\`; state the answer itself in
+  plain text before calling it.
+
+Answering in plain text without calling either tool is a failure: the run cannot tell whether you
+finished or forgot, and the work silently stops. Decide, then call the tool.
+
+Do not narrate the plan to the user before delegating: the worker's result is what they see.`;
 
 const WORKER_RULES = `## Role: WORKER
 
@@ -38,9 +47,10 @@ The worker just stopped on an error:
 ${(state.lastError ?? "unknown error").slice(0, 1200)}
 \`\`\`
 
-Diagnose it and either call \`${HANDOFF_TOOL}\` once with a corrected task (include the failure
-report: what failed, where, and the acceptance check to re-run), or answer the user yourself if
-the task cannot proceed. Round ${state.rounds} of ${state.maxRounds}.`;
+Diagnose it and then call **exactly one** tool: \`${HANDOFF_TOOL}\` with a corrected task (include
+the failure report: what failed, where, and the acceptance check to re-run), or \`${ANSWER_TOOL}\`
+if the task cannot proceed and the user needs your answer instead. Answering in plain text without
+calling either one is a failure. Round ${state.rounds} of ${state.maxRounds}.`;
 
 /**
  * The instruction block for the phase that is about to run, or undefined when

@@ -22,7 +22,7 @@ prompt ──► classifier (decision model)
 
 ## Configuration
 
-`~/.pi/agent/autorouter.json` (or `<cwd>/.pi/autorouter.json`, which wins):
+`~/.cache/.pi/autorouter/config.json` (or `<cwd>/.pi/autorouter.json`, which wins). `$XDG_CACHE_HOME` is honoured when set. The pre-change location `~/.pi/agent/autorouter.json` is still read as a fallback, and the next save writes the new path.
 
 ```json
 {
@@ -45,6 +45,7 @@ prompt ──► classifier (decision model)
 - Chains are priority-ordered; the router takes the first usable model and skips models in cooldown.
 - A model may appear in both chains: the phases then differ only in tool set and instruction, which is all the boss/worker split needs.
 - `classifier.mode: "off"` plans every turn. `models: []` behaves the same way.
+- The parked model used when a task is interrupted lives in `~/.cache/.pi/autorouter/state.json`; it is consumed (deleted) when the next session reads it.
 
 ## Commands and the menu
 

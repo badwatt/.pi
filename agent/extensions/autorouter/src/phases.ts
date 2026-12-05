@@ -23,6 +23,12 @@ export interface AutoState {
   lastError: string | null;
   /** The task the boss handed to the worker, when it delegated. */
   plan: string | null;
+  /**
+   * The boss deliberately answered instead of delegating (it called
+   * `answer_here`). Distinguishes "this needed no code" from "the boss forgot
+   * to hand the work over", which the end-of-run handoff acts on.
+   */
+  answered: boolean;
 }
 
 export const createState = (maxRounds: number, userModel: RoleModel | null = null): AutoState => ({
@@ -35,6 +41,7 @@ export const createState = (maxRounds: number, userModel: RoleModel | null = nul
   failedInWork: false,
   lastError: null,
   plan: null,
+  answered: false,
 });
 
 /** The boss plans first: the classifier asked for it, or it was unsure. */
@@ -42,6 +49,7 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
   s.phase = "plan";
   s.boss = boss;
   s.plan = null;
+  s.answered = false;
 };
 
 /** The worker runs the turn directly (simple task). */
@@ -50,6 +58,7 @@ export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.worker = worker;
   s.failedInWork = false;
   s.lastError = null;
+  s.answered = false;
 };
 
 /**
@@ -74,7 +83,13 @@ export const startReview = (s: AutoState, boss: RoleModel): boolean => {
   s.phase = "review";
   s.boss = boss;
   s.failedInWork = false;
+  s.answered = false;
   return true;
+};
+
+/** The boss decided the request needs no code change (it called answer_here). */
+export const markAnswered = (s: AutoState): void => {
+  s.answered = true;
 };
 
 /**
