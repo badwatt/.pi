@@ -74,7 +74,7 @@ export function mapEffort(
   }
 }
 
-/** Timeout floor per classifier protocol, measured on the shift-router work. */
+/** Timeout floor per classifier protocol, measured on the previous router. */
 export function classifierFloor(api: string | undefined): number {
   return api === "openai-decisions" ? 8_000 : 15_000;
 }

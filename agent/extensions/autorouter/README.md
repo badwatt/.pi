@@ -84,7 +84,7 @@ Other subcommands:
 
 ## Notes
 
-- Do not run this alongside `pi-shift-router`: both drive the session model and the tool set. Disable one.
+- This is the only model router in the repo: it must not run alongside another one, because both drive the session model and the tool set.
 - Handoff is a real model switch inside the same run (`pi.setModel` + `pi.setActiveTools`), verified against pi 1.8. Each switch forfeits the prompt cache for that model, which is why `maxRounds` defaults to 2.
 - The phase instruction is appended to pi's own system prompt per request, so the boss and the worker never see each other's rules.
 
