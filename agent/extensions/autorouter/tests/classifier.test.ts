@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildEffortContext, classifierFloor, mapEffort } from "../src/classifier.ts";
+import { buildEffortContext, mapEffort } from "../src/classifier.ts";
 
 const answer = (choice: string, probabilities?: Record<string, number>, confidence?: number) => ({
   stopReason: "stop",
@@ -26,10 +26,4 @@ test("a malformed or failed answer yields no verdict", () => {
   assert.equal(mapEffort({ stopReason: "error", answers: {} }, 0.5), null);
   assert.equal(mapEffort(answer("maybe", { maybe: 1 }), 0.5), null);
   assert.equal(mapEffort({ stopReason: "stop", answers: { effort: { type: "bool", probability: 1 } } }, 0.5), null);
-});
-
-test("timeout floors follow the protocol", () => {
-  assert.equal(classifierFloor("openai-decisions"), 8_000);
-  assert.equal(classifierFloor("typesafe-system-one"), 15_000);
-  assert.equal(classifierFloor(undefined), 15_000);
 });

@@ -17,22 +17,7 @@
  * Everything here is pure; the transport lives in the caller.
  */
 
-import type {
-  ClassifierModel,
-  ClassifierResultLike,
-  ModelRegistryLike,
-} from "./types.js";
-
-/**
- * Timeout floor per classifier protocol, in milliseconds.
- *
- * Duplicated from `classifier.ts` on purpose: a cross-module VALUE import would
- * make this file fail to load under `node --test`, which resolves `.js`
- * specifiers literally (the `.js` → `.ts` mapping is pi's loader, not node's).
- * Keeping the review decision directly testable is worth three lines.
- */
-const classifierFloor = (api: string | undefined): number =>
-  api === "openai-decisions" ? 8_000 : 15_000;
+import type { ClassifierResultLike } from "./types.js";
 
 export const REVIEW_QUESTION = "review";
 
@@ -148,44 +133,4 @@ export function mapReview(
   } catch {
     return null;
   }
-}
-
-export interface AskReviewOptions {
-  registry?: ModelRegistryLike;
-  timeoutMs: number;
-  /** Confidence a "no" needs before it is believed. */
-  confidence: number;
-  signal?: AbortSignal;
-}
-
-/**
- * Ask the decision model. Never throws; null means "could not answer", and the
- * caller treats that as "review".
- */
-export async function askForReview(
-  context: ReviewContextLike,
-  endpoints: ClassifierModel[],
-  opts: AskReviewOptions,
-): Promise<ReviewVerdict | null> {
-  const { registry } = opts;
-  if (!endpoints.length || typeof registry?.classify !== "function") return null;
-  for (const model of endpoints) {
-    const timeout = Math.max(opts.timeoutMs, classifierFloor(model.api));
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const raw = await registry.classify(model, context, {
-        timeoutMs: timeout,
-        maxRetries: 0,
-        signal: opts.signal ?? controller.signal,
-      });
-      const verdict = mapReview(raw, opts.confidence);
-      if (verdict) return verdict;
-    } catch {
-      // A dead classifier is not a routing error: try the next, then review.
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return null;
 }

@@ -79,6 +79,18 @@ export function detectFailoverError(message: string | undefined | null): string 
   return status ? status[1]! : null;
 }
 
+/**
+ * The request no longer fits the model's window.
+ *
+ * Not the model's fault — benching it would be wrong, and no fallback model is
+ * guaranteed to help — so the caller only reports it. The fix is a shorter
+ * session, which is the user's move.
+ */
+export function isContextOverflow(message: string | undefined | null): boolean {
+  if (!message) return false;
+  return /context[_ -]?length|context_length_exceeded|maximum context|too many tokens/i.test(message);
+}
+
 export interface ChainDeps {
   /** pi's registry: a model missing here cannot be switched to. */
   find?: (provider: string, modelId: string) => unknown;

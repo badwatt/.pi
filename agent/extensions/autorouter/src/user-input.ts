@@ -16,17 +16,7 @@
  * Everything here is pure; the transport lives in the caller.
  */
 
-import type { ClassifierModel, ClassifierResultLike, ModelRegistryLike } from "./types.js";
-
-/**
- * Timeout floor per classifier protocol, in milliseconds.
- *
- * Duplicated from `classifier.ts` on purpose: a cross-module VALUE import would
- * make this file fail to load under `node --test`, which resolves `.js`
- * specifiers literally (the `.js` → `.ts` mapping is pi's loader, not node's).
- */
-const classifierFloor = (api: string | undefined): number =>
-  api === "openai-decisions" ? 8_000 : 15_000;
+import type { ClassifierResultLike } from "./types.js";
 
 export const USER_QUESTION = "needs_user";
 
@@ -107,42 +97,15 @@ export function mapUserNeed(
   }
 }
 
-export interface AskUserNeedOptions {
-  registry?: ModelRegistryLike;
-  timeoutMs: number;
-  /** Confidence a "no" needs before the plan is handed to the worker. */
-  confidence: number;
-  signal?: AbortSignal;
-}
-
 /**
- * Ask the decision model. Never throws; null means "could not answer", and the
- * caller treats that as "the user is needed".
+ * A reply that resumes a parked task: a plain go-ahead.
+ *
+ * Deliberately only the words themselves. A length rule treated ANY short
+ * message as a continuation, so a short new request ("añade un test a foo.ts")
+ * resumed the previous plan instead of routing the new request. The boundary is
+ * unicode-aware because `\b` does not treat accented letters as word
+ * characters, which made `sí` unmatchable.
  */
-export async function askUserNeed(
-  context: UserContextLike,
-  endpoints: ClassifierModel[],
-  opts: AskUserNeedOptions,
-): Promise<UserVerdict | null> {
-  const { registry } = opts;
-  if (!endpoints.length || typeof registry?.classify !== "function") return null;
-  for (const model of endpoints) {
-    const timeout = Math.max(opts.timeoutMs, classifierFloor(model.api));
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const raw = await registry.classify(model, context, {
-        timeoutMs: timeout,
-        maxRetries: 0,
-        signal: opts.signal ?? controller.signal,
-      });
-      const verdict = mapUserNeed(raw, opts.confidence);
-      if (verdict) return verdict;
-    } catch {
-      // A dead classifier is not a routing error: try the next, then stop.
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return null;
-}
+const CONTINUE_RE =
+  /(?<![\p{L}\p{N}])(ok|okay|go|sí|si|adelante|dale|hazlo|continúa|continua|proceed|yes|do it)(?![\p{L}\p{N}])/iu;
+export const isContinuation = (prompt: string): boolean => CONTINUE_RE.test(prompt);

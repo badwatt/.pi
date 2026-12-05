@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildUserContext, mapUserNeed } from "../src/user-input.ts";
+import { buildUserContext, isContinuation, mapUserNeed } from "../src/user-input.ts";
 
 const answer = (probability: number) => ({
   stopReason: "stop",
@@ -39,4 +39,16 @@ test("a missing or unusable answer is treated as needing the user", () => {
 
 test("the noul shape is accepted as well as probability", () => {
   assert.equal(mapUserNeed({ stopReason: "stop", answers: { needs_user: { noul: 0.9 } } }, 0.7)?.needed, true);
+});
+
+test("only a go-ahead resumes a parked task, not any short message", () => {
+  for (const yes of ["adelante, hazlo", "sí", "ok", "dale"]) {
+    assert.equal(isContinuation(yes), true, yes);
+  }
+  // A short NEW request is not a continuation.
+  assert.equal(isContinuation("añade un test a foo.ts"), false);
+  assert.equal(
+    isContinuation("Explícame por qué el test de integración falla solo en CI y propón una solución"),
+    false,
+  );
 });

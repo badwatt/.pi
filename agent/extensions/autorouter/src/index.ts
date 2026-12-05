@@ -7,9 +7,9 @@
  * inside the same run (verified against pi 1.8): the next request goes to the
  * new model with the new tool set and the new phase instruction.
  *
- * On failure only, the worker hands back to the boss for one review, up to
- * `routing.maxRounds`. When the task ends, the user's own model and tool set
- * are restored.
+ * On failure the worker hands back to the boss for one review, and a clean run's
+ * changes can be reviewed too; the worker can also ask the boss itself through
+ * `ask_boss`. When the task ends, the user's own model and tool set are restored.
  */
 
 import { execFile } from "node:child_process";
@@ -17,6 +17,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   detectFailoverError,
   firstInChain,
+  isContextOverflow,
   markFailed,
   modelKey,
   nextInChain,
@@ -31,8 +32,9 @@ import {
   treeFingerprint,
   type WorkerActivity,
 } from "./changes.js";
-import { askForReview, buildReviewContext, reviewPolicy } from "./review.js";
-import { classifyEffort, resolveClassifiers } from "./classifier.js";
+import { buildReviewContext, mapReview, reviewPolicy } from "./review.js";
+import { buildEffortContext, mapEffort, resolveClassifiers } from "./classifier.js";
+import { askDecision, type DecisionCooldowns } from "./decision.js";
 import { loadConfig, saveConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
   awaitUser,
@@ -53,7 +55,7 @@ import {
   type AutoState,
 } from "./phases.js";
 import { HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL, ASK_BOSS_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
-import { askUserNeed, buildUserContext } from "./user-input.js";
+import { buildUserContext, isContinuation, mapUserNeed } from "./user-input.js";
 import { lastAssistantError, lastAssistantText } from "./transcript.js";
 import { describeState, statusLabel } from "./status.js";
 import { createConfigMenu } from "./tui/menu.js";
@@ -70,19 +72,13 @@ const BOSS_ONLY_TOOLS = new Set(["delegate_to_worker", "answer_here", "ask_user"
 /** Inspector tools the boss is allowed, when the session knows them. */
 const BOSS_INSPECT = ["read", "grep", "find", "ls"];
 
-/**
- * A reply that resumes a parked task: a plain go-ahead, or anything short
- * enough to be a follow-up rather than a new request.
- */
-const CONTINUE_RE =
-  /\b(ok|okay|go|sí|si|adelante|dale|hazlo|continúa|continua|proceed|yes|do it)\b/i;
-const isContinuation = (prompt: string): boolean => prompt.length <= 200 || CONTINUE_RE.test(prompt);
-
 interface Runtime {
   config: AutoConfig;
   configPath: string;
   state: AutoState;
   cooldowns: Cooldowns;
+  /** Classifiers benched after a failed decision call, so a dead one is not re-asked. */
+  decisionCooldowns: DecisionCooldowns;
   /** The session's own tools, restored when autorouter is not driving. */
   baselineTools: string[];
   /** One failover continuation per run: a retry loop must not be unbounded. */
@@ -111,6 +107,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     configPath: "",
     state: createState(2),
     cooldowns: new Map(),
+    decisionCooldowns: new Map(),
     baselineTools: [],
     retryQueued: false,
     autoHandoffDone: false,
@@ -194,6 +191,14 @@ export default function autorouter(pi: ExtensionAPI): void {
     ctx?.ui?.setStatus?.("autorouter", statusLabel(rt.state, rt.config.enabled));
   }
 
+  /** The user's own model back, whenever autorouter stops driving. */
+  async function restoreUserModel(ctx: any): Promise<void> {
+    const own = rt.state.userModel;
+    if (!own) return;
+    const model = registry(ctx)?.find?.(own.provider, own.modelId);
+    if (model) await pi.setModel(model as never);
+  }
+
   /** End of task: the user gets their model and their tools back. */
   async function finishTask(ctx: any): Promise<void> {
     finish(rt.state);
@@ -204,11 +209,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     // The parked model exists to survive an interruption; a clean end has
     // nothing to recover, so the file goes away.
     await clearUserModel();
-    const own = rt.state.userModel;
-    if (own) {
-      const model = registry(ctx)?.find?.(own.provider, own.modelId);
-      if (model) await pi.setModel(model as never);
-    }
+    await restoreUserModel(ctx);
     updateStatus(ctx);
   }
 
@@ -223,11 +224,7 @@ export default function autorouter(pi: ExtensionAPI): void {
    */
   async function parkForUser(ctx: any, task: string): Promise<void> {
     awaitUser(rt.state, task);
-    const own = rt.state.userModel;
-    if (own) {
-      const model = registry(ctx)?.find?.(own.provider, own.modelId);
-      if (model) await pi.setModel(model as never);
-    }
+    await restoreUserModel(ctx);
     updateStatus(ctx);
   }
 
@@ -325,6 +322,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.statusBar = rt.config.ux.statusBar;
     rt.log = rt.config.ux.log;
     rt.cooldowns = new Map();
+    rt.decisionCooldowns = new Map();
     // A restart mid-task leaves the worker as `ctx.model`; prefer the model
     // parked before the task started, and always consume the file.
     const saved = await takeUserModel();
@@ -401,12 +399,16 @@ export default function autorouter(pi: ExtensionAPI): void {
     }
 
     const endpoints = classifyEndpoints(ctx);
-    const verdict = await classifyEffort(event.prompt, endpoints, {
-      registry: registry(ctx),
-      timeoutMs: rt.config.routing.classifier.timeoutMs,
-      minConfidence: rt.config.routing.minConfidence,
-      verbose: rt.log,
-    });
+    const effort = await askDecision(
+      registry(ctx),
+      endpoints,
+      buildEffortContext(event.prompt),
+      { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
+      (raw) => mapEffort(raw, rt.config.routing.minConfidence),
+    );
+    const verdict = effort === null
+      ? { effort: "plan" as const, via: "fallback" as const }
+      : { ...effort, via: "decision" as const };
     const startPhase = phaseForEffort(verdict.effort);
     log(`effort=${verdict.effort} via=${verdict.via} conf=${verdict.confidence ?? "?"} → ${startPhase}`);
 
@@ -690,6 +692,16 @@ export default function autorouter(pi: ExtensionAPI): void {
     // same chain once. The task continues where it stopped.
     const failure = lastAssistantError((event as any).messages ?? []);
     if (failure) {
+      // The session outgrew the model's window: benching the model would be wrong
+      // (nothing is broken) and no fallback is guaranteed to fit. Say what to do.
+      if (isContextOverflow(failure.message)) {
+        await finishTask(ctx);
+        ctx.ui.notify(
+          "autorouter: the session is too long for this model — run /compact or start a new session",
+          "warning",
+        );
+        return;
+      }
       const role = rt.state.phase === "work" ? "worker" : "boss";
       const current = rt.state.phase === "work" ? rt.state.worker : rt.state.boss;
       const code = detectFailoverError(failure.message);
@@ -775,14 +787,12 @@ export default function autorouter(pi: ExtensionAPI): void {
         ? true
         : await (async () => {
             // The explicit tool settles it; otherwise ask.
-            const verdict = await askUserNeed(
-              buildUserContext(rt.state.task ?? "", text),
+            const verdict = await askDecision(
+              registry(ctx),
               classifyEndpoints(ctx),
-              {
-                registry: registry(ctx),
-                timeoutMs: rt.config.routing.classifier.timeoutMs,
-                confidence: rt.config.routing.review?.confidence ?? 0.7,
-              },
+              buildUserContext(rt.state.task ?? "", text),
+              { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
+              (raw) => mapUserNeed(raw, rt.config.routing.review?.confidence ?? 0.7),
             );
             log(
               `boss did not delegate: ${verdict === null ? "no verdict → waiting for the user" : verdict.needed ? "user needed" : "plain plan → hand over"}` +
@@ -869,14 +879,12 @@ export default function autorouter(pi: ExtensionAPI): void {
         if (commandsOnlyNoChange) log("commands changed no content — nothing to review");
         if (!commandsOnlyNoChange) {
           if (decision === "ask-model") {
-            const verdict = await askForReview(
-              buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary),
+            const verdict = await askDecision(
+              registry(ctx),
               classifyEndpoints(ctx),
-              {
-                registry: registry(ctx),
-                timeoutMs: rt.config.routing.classifier.timeoutMs,
-                confidence: rt.config.routing.review?.confidence ?? 0.7,
-              },
+              buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary),
+              { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
+              (raw) => mapReview(raw, rt.config.routing.review?.confidence ?? 0.7),
             );
             // A missing or doubtful verdict reviews: looking costs a turn, not
             // looking costs a wrong result.

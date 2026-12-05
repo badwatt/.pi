@@ -4,6 +4,7 @@ import {
   BILLING_COOLDOWN_MS,
   detectFailoverError,
   firstInChain,
+  isContextOverflow,
   isCooling,
   markFailed,
   modelKey,
@@ -56,4 +57,16 @@ test("failover signatures are read from provider text, not assumed", () => {
   assert.equal(detectFailoverError("Error: HTTP 503"), "503");
   assert.equal(detectFailoverError("connection reset by peer"), null);
   assert.equal(detectFailoverError(undefined), null);
+});
+
+test("a context-length rejection is recognised and not mistaken for a rate limit", () => {
+  const real =
+    '400: {"error":{"type":"invalid_request_error","code":"context_length_exceeded",' +
+    '"message":"This model\'s maximum context length is 1048576 tokens"}}';
+  assert.equal(isContextOverflow(real), true);
+  assert.equal(isContextOverflow("maximum context length exceeded"), true);
+  assert.equal(isContextOverflow("too many tokens for this model"), true);
+  assert.equal(isContextOverflow("rate limit reached: too many requests"), false);
+  assert.equal(isContextOverflow("connection reset by peer"), false);
+  assert.equal(isContextOverflow(undefined), false);
 });

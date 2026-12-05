@@ -74,11 +74,6 @@ export function mapEffort(
   }
 }
 
-/** Timeout floor per classifier protocol, measured on the previous router. */
-export function classifierFloor(api: string | undefined): number {
-  return api === "openai-decisions" ? 8_000 : 15_000;
-}
-
 /** Resolve the configured classifier refs against pi's decision catalog. */
 export function resolveClassifiers(
   refs: ModelRef[] | undefined,
@@ -98,48 +93,4 @@ export function resolveClassifiers(
     if (hit) out.push(hit);
   }
   return out;
-}
-
-export interface ClassifyOptions {
-  registry?: ModelRegistryLike;
-  timeoutMs: number;
-  minConfidence: number;
-  verbose?: boolean;
-  signal?: AbortSignal;
-}
-
-/**
- * Ask the decision model; never throws.
- *
- * Returns null when no classifier could answer — the caller plans by default,
- * which is the safe direction (cheap read-only turn, not a wasted worker run).
- */
-export async function classifyEffort(
-  prompt: string,
-  endpoints: ClassifierModel[],
-  opts: ClassifyOptions,
-): Promise<{ effort: Effort; confidence?: number; via: "decision" | "fallback" }> {
-  const { registry } = opts;
-  if (!endpoints.length || typeof registry?.classify !== "function") {
-    return { effort: "plan", via: "fallback" };
-  }
-  for (const model of endpoints) {
-    const timeout = Math.max(opts.timeoutMs, classifierFloor(model.api));
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const raw = await registry.classify(model, buildEffortContext(prompt), {
-        timeoutMs: timeout,
-        maxRetries: 0,
-        signal: opts.signal ?? controller.signal,
-      });
-      const verdict = mapEffort(raw, opts.minConfidence);
-      if (verdict) return { ...verdict, via: "decision" };
-    } catch {
-      // A dead classifier is not a routing error: try the next one, then plan.
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return { effort: "plan", via: "fallback" };
 }
