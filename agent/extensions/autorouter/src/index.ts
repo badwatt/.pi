@@ -34,6 +34,7 @@ import { askForReview, buildReviewContext, reviewPolicy } from "./review.js";
 import { classifyEffort, resolveClassifiers } from "./classifier.js";
 import { loadConfig, saveConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
+  awaitUser,
   createState,
   finish,
   handoffToWork,
@@ -66,6 +67,14 @@ const BOSS_ONLY_TOOLS = new Set(["delegate_to_worker", "answer_here", "ask_user"
 
 /** Inspector tools the boss is allowed, when the session knows them. */
 const BOSS_INSPECT = ["read", "grep", "find", "ls"];
+
+/**
+ * A reply that resumes a parked task: a plain go-ahead, or anything short
+ * enough to be a follow-up rather than a new request.
+ */
+const CONTINUE_RE =
+  /\b(ok|okay|go|sí|si|adelante|dale|hazlo|continúa|continua|proceed|yes|do it)\b/i;
+const isContinuation = (prompt: string): boolean => prompt.length <= 200 || CONTINUE_RE.test(prompt);
 
 interface Runtime {
   config: AutoConfig;
@@ -200,6 +209,25 @@ export default function autorouter(pi: ExtensionAPI): void {
     updateStatus(ctx);
   }
 
+  /**
+   * Park the run on the user without ending it.
+   *
+   * The boss ended its turn waiting for an answer. Closing the task here
+   * (finishTask) threw its plan away and made the next message start a fresh
+   * task that looped the same way. Keep it open: `pendingTask` lets the next
+   * reply resume it. Only the session model returns to the user's own, so they
+   * read and answer with the model they chose.
+   */
+  async function parkForUser(ctx: any, task: string): Promise<void> {
+    awaitUser(rt.state, task);
+    const own = rt.state.userModel;
+    if (own) {
+      const model = registry(ctx)?.find?.(own.provider, own.modelId);
+      if (model) await pi.setModel(model as never);
+    }
+    updateStatus(ctx);
+  }
+
   /** Resolve a role against its chain, honouring cooldowns. */
   function resolveRole(role: "boss" | "worker", ctx: any, skip?: string): RoleModel | null {
     const reg = registry(ctx);
@@ -317,6 +345,28 @@ export default function autorouter(pi: ExtensionAPI): void {
     }
 
     if (!event.prompt?.trim()) return;
+
+    // A parked task: the boss stopped on the previous turn waiting for the
+    // user. A short reply or a plain go-ahead resumes it on the worker with the
+    // plan the boss already made — re-classifying would only rebuild the loop
+    // that stopped. A long, unrelated prompt abandons the parked plan.
+    const pending = rt.state.pendingTask;
+    if (pending !== null) {
+      if (isContinuation(event.prompt)) {
+        const worker = resolveRole("worker", ctx);
+        if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
+          rt.state.plan = pending;
+          startWork(rt.state, worker);
+          rt.retryQueued = false;
+          rt.autoHandoffDone = false;
+          log("continuing pending task after user reply");
+          updateStatus(ctx);
+          return;
+        }
+      }
+      rt.state.pendingTask = null;
+      rt.state.plan = null;
+    }
 
     // Park the user's own model before this task switches it, so a restart
     // mid-task does not hand the worker the "user model" identity.
@@ -621,11 +671,11 @@ export default function autorouter(pi: ExtensionAPI): void {
       // implement nothing — a task literally reading "the plan above" with no
       // plan above it.
       if (!text) {
-        log("boss produced no plan — nothing to hand over");
+        log("boss produced no plan — keeping the task open for the user");
         if (rt.config.ux.toast) {
-          ctx.ui.notify("autorouter: ⚠ the boss produced no plan — nothing was delegated", "warning");
+          ctx.ui.notify("autorouter: ⚠ the boss produced no plan — reply to continue", "warning");
         }
-        await finishTask(ctx);
+        await parkForUser(ctx, rt.state.task ?? "");
         return;
       }
       const needsUser = rt.state.askedUser
@@ -651,11 +701,11 @@ export default function autorouter(pi: ExtensionAPI): void {
           })();
 
       if (needsUser) {
-        log("boss is waiting for the user — ending the task here");
+        log("boss is waiting for the user — keeping the task open for their reply");
+        await parkForUser(ctx, text);
         if (rt.config.ux.toast) {
-          ctx.ui.notify("autorouter: ❓ the boss is waiting for you — the task stopped here", "info");
+          ctx.ui.notify("autorouter: ❓ the boss is waiting for you — reply to continue", "info");
         }
-        await finishTask(ctx);
         return;
       }
 

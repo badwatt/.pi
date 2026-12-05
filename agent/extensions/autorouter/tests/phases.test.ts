@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  awaitUser,
   createState,
   finish,
   handoffToWork,
@@ -108,4 +109,31 @@ test("a new phase clears the answered flag", () => {
   markAnswered(r);
   startReview(r, boss);
   assert.equal(r.answered, false);
+});
+
+test("pendingTask defaults to null and is set only by awaitUser", () => {
+  const s = createState(2);
+  assert.equal(s.pendingTask, null);
+  startPlan(s, boss);
+  assert.equal(s.pendingTask, null);
+  awaitUser(s, "Si quieres, lo implemento.");
+  assert.equal(s.pendingTask, "Si quieres, lo implemento.");
+  assert.equal(s.phase, "idle");
+});
+
+test("starting a phase or finishing clears the parked task", () => {
+  const a = createState(2);
+  awaitUser(a, "plan");
+  startWork(a, worker);
+  assert.equal(a.pendingTask, null);
+
+  const b = createState(2);
+  awaitUser(b, "plan");
+  startPlan(b, boss);
+  assert.equal(b.pendingTask, null);
+
+  const c = createState(2);
+  awaitUser(c, "plan");
+  finish(c);
+  assert.equal(c.pendingTask, null);
 });

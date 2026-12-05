@@ -29,6 +29,12 @@ export interface AutoState {
   /** The task the boss handed to the worker, when it delegated. */
   plan: string | null;
   /**
+   * The task a boss left waiting on the user. Set when the boss stopped to ask
+   * something; the next user reply resumes this task instead of starting a new
+   * one. Cleared when any phase begins and when the run ends.
+   */
+  pendingTask: string | null;
+  /**
    * The boss deliberately answered instead of delegating (it called
    * `answer_here`). Distinguishes "this needed no code" from "the boss forgot
    * to hand the work over", which the end-of-run handoff acts on.
@@ -57,6 +63,7 @@ export const createState = (maxRounds: number, userModel: RoleModel | null = nul
   lastError: null,
   task: null,
   plan: null,
+  pendingTask: null,
   answered: false,
   askedUser: false,
   reviewReason: null,
@@ -68,6 +75,7 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
   s.phase = "plan";
   s.boss = boss;
   s.plan = null;
+  s.pendingTask = null;
   s.answered = false;
   s.askedUser = false;
   s.reviewReason = null;
@@ -78,6 +86,7 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
 export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.phase = "work";
   s.worker = worker;
+  s.pendingTask = null;
   s.failedInWork = false;
   s.lastError = null;
   s.answered = false;
@@ -100,6 +109,19 @@ export const handoffToWork = (s: AutoState, worker: RoleModel, task?: string): b
   if (task !== undefined) s.plan = task;
   startWork(s, worker);
   return true;
+};
+
+/**
+ * The boss is waiting for the user: keep the task OPEN instead of closing it.
+ *
+ * `finish()` here threw the plan away and made the next user message start a
+ * brand-new task — classify again, plan again, narrate again, stop again. The
+ * task is not over, so only the phase returns to idle; the task is parked for
+ * the next reply.
+ */
+export const awaitUser = (s: AutoState, task: string): void => {
+  s.phase = "idle";
+  s.pendingTask = task;
 };
 
 /** Shared entry into a review, so the round cap is enforced in one place. */
@@ -168,6 +190,7 @@ export const isBossPhase = (s: AutoState): boolean => s.phase === "plan" || s.ph
 /** The run is over: back to the user's own model and tool set. */
 export const finish = (s: AutoState): void => {
   s.phase = "idle";
+  s.pendingTask = null;
   s.failedInWork = false;
   s.lastError = null;
   s.reviewReason = null;
