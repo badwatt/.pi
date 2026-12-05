@@ -8,7 +8,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Tier, ShiftRouterConfig, RouterState, ProviderEndpoint } from "./types.js";
-import { SMART_READ_ONLY_TOOLS } from "./types.js";
+import { SMART_READ_ONLY_TOOLS, SMART_READ_ONLY_INSPECT_TOOLS } from "./types.js";
 import { appendRouterLog } from "./log.js";
 import { loadConfig, resolveJudgeEndpoints, withPiDefaults } from "./config.js";
 import { formatTierDisplay } from "./tier.js";
@@ -119,6 +119,13 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
    */
   let smartReadOnlyTools: string[] | null = null;
 
+  /**
+   * The session's own tool set, captured before a read-only turn replaced it.
+   * Null when no read-only turn has changed anything, which is what makes
+   * `restoreSessionTools` a cheap no-op on every ordinary turn.
+   */
+  let readOnlyToolBaseline: string[] | null = null;
+
   const getConfig = () => config;
   const getBaseConfig = () => baseConfig;
   const getState = () => state;
@@ -141,6 +148,15 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
       clearInterval(loadingTimer);
       loadingTimer = null;
     }
+  }
+
+  /** Put the session's own tool set back after a read-only Smart turn. */
+  function restoreSessionTools() {
+    if (readOnlyToolBaseline === null) return;
+    const baseline = readOnlyToolBaseline;
+    readOnlyToolBaseline = null;
+    const current = pi.getActiveTools?.() ?? [];
+    if (current.join(",") !== baseline.join(",")) pi.setActiveTools?.(baseline);
   }
 
   // ── Init ────────────────────────────────────────────────────
@@ -346,17 +362,41 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
     // The declarations leave the request (that is the token saving) AND the
     // call is blocked at runtime, so the model cannot route around a schema
     // it no longer sees.
-    let readOnlyPrompt: string | undefined;
+    // Pi applies a tool-set change for the rest of the session, so a read-only
+    // turn must be undone explicitly — first thing every turn, and at agent_end.
+    restoreSessionTools();
+
     if (config.routing.smartReadOnly?.enabled && result.decisionTier === "smart") {
-      const tools = config.routing.smartReadOnly.tools ?? [...SMART_READ_ONLY_TOOLS];
-      if (tools.length > 0) {
-        smartReadOnlyTools = tools;
-        readOnlyPrompt =
-          "\n\n## Read-only Smart tier\n" +
-          `This turn runs on the Smart tier with ${tools.join(", ")} disabled. Do not write or modify files. ` +
-          "Produce the plan, the exact changes, or the review; the Fast tier implements them.";
+      const blocked = new Set(config.routing.smartReadOnly.tools ?? SMART_READ_ONLY_TOOLS);
+      if (blocked.size > 0) {
+        const baseline = pi.getActiveTools?.() ?? [];
+        const known = new Set((pi.getAllTools?.() ?? []).map((t: any) => t.name));
+        // Read-only inspectors are lent to the turn, never written to
+        // settings.json: they cost nothing on Fast turns because they are gone
+        // again when the turn ends.
+        const inspect = SMART_READ_ONLY_INSPECT_TOOLS.filter(
+          (name) => known.has(name) && !baseline.includes(name),
+        );
+        const effective = [...baseline, ...inspect].filter((name) => !blocked.has(name));
+        smartReadOnlyTools = [...blocked];
+        readOnlyToolBaseline = baseline;
+        if (effective.join(",") !== baseline.join(",")) pi.setActiveTools?.(effective);
+        const options = (event as any).systemPromptOptions;
+        if (options) {
+          options.promptGuidelines = [
+            ...(options.promptGuidelines ?? []),
+            `This turn runs on the Smart tier with ${[...blocked].join(", ")} unavailable: do not write, edit, ` +
+              "or run commands, and do not retry a blocked call — the block is not a permission prompt. " +
+              `You still have: ${effective.join(", ")}. ` +
+              "Your job is the plan, the exact changes, or the review; the Fast tier executes them.",
+          ];
+        }
         if (config.ux.routerLogVerbose) {
-          appendRouterLog(`[ShiftRouter] 🔒 read-only smart turn — hiding/blocking ${tools.join(", ")}`);
+          appendRouterLog(
+            `[ShiftRouter] 🔒 read-only smart turn — blocked ${[...blocked].join(", ")}` +
+              (inspect.length > 0 ? `, lent ${inspect.join(", ")}` : "") +
+              ` → tools ${effective.join(", ")}`,
+          );
         }
       }
     }
@@ -389,12 +429,6 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
     updateBar(ctx.ui, config, state);
     if (state.manualOverride.active) clearManualOverride(state);
 
-    // Deliver the read-only instruction via the handler RESULT — pi's
-    // before_agent_start chain reads `result.systemPrompt` from the return
-    // value, NOT `event.systemPrompt` (in-place mutation is dead code).
-    if (readOnlyPrompt !== undefined) {
-      return { systemPrompt: `${(event as any).systemPrompt ?? ""}${readOnlyPrompt}` };
-    }
   });
 
   // ── Runtime failover (SPEC §8.5) ──────────────────────────────
@@ -416,6 +450,7 @@ export default function slimRouterExtension(pi: ExtensionAPI) {
     if (!initialized) await init(ctx);
     // The read-only Smart window is per turn: it must never leak into the next.
     smartReadOnlyTools = null;
+    restoreSessionTools();
 
 
     if (!config?.enabled) return;

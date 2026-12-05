@@ -179,8 +179,23 @@ export interface ShiftRouterConfig {
   ux: UXConfig;
 }
 
-/** Tools hidden and blocked on a read-only Smart turn when none are configured. */
-export const SMART_READ_ONLY_TOOLS = ["edit", "write"] as const;
+/**
+ * Tools hidden and blocked on a read-only Smart turn when none are configured.
+ *
+ * `bash` is in the set on purpose: it is the widest write path a chat model has
+ * (redirection, `sed -i`, `tee`, `patch`, `git apply`), so leaving it available
+ * would make "Smart does not write code" a suggestion rather than a gate.
+ * Inspection still works through read/grep/find/ls.
+ */
+export const SMART_READ_ONLY_TOOLS = ["edit", "write", "bash"] as const;
+
+/**
+ * Inspection tools lent to a read-only Smart turn when the session does not
+ * already have them active. They are read-only by nature, so enabling them for
+ * the turn lets Smart explore the repo without opening a write path — the
+ * activation is scoped to that run, never to `settings.json`.
+ */
+export const SMART_READ_ONLY_INSPECT_TOOLS = ["grep", "find", "ls"] as const;
 
 /** Default credit-exhausted cooldown: the 6h backoff cap. */
 export const DEFAULT_BILLING_COOLDOWN_MS = 6 * 60 * 60_000;
