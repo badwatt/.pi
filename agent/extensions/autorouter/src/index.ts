@@ -51,6 +51,7 @@ import {
 } from "./phases.js";
 import { HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
 import { askUserNeed, buildUserContext } from "./user-input.js";
+import { lastAssistantError, lastAssistantText } from "./transcript.js";
 import { describeState, statusLabel } from "./status.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { sharedModels } from "./validate.js";
@@ -550,7 +551,7 @@ export default function autorouter(pi: ExtensionAPI): void {
 
     // A provider error on the role model: cool it down, try the next in the
     // same chain once. The task continues where it stopped.
-    const failure = lastAssistantError(event);
+    const failure = lastAssistantError((event as any).messages ?? []);
     if (failure) {
       const role = rt.state.phase === "work" ? "worker" : "boss";
       const current = rt.state.phase === "work" ? rt.state.worker : rt.state.boss;
@@ -616,6 +617,17 @@ export default function autorouter(pi: ExtensionAPI): void {
     // read; stopping only asks the user to continue.
     if (rt.state.phase === "plan" && !rt.state.answered && !rt.autoHandoffDone) {
       const text = lastAssistantText((event as any).messages ?? []);
+      // No message means no plan. Handing over an empty task asks the worker to
+      // implement nothing — a task literally reading "the plan above" with no
+      // plan above it.
+      if (!text) {
+        log("boss produced no plan — nothing to hand over");
+        if (rt.config.ux.toast) {
+          ctx.ui.notify("autorouter: ⚠ the boss produced no plan — nothing was delegated", "warning");
+        }
+        await finishTask(ctx);
+        return;
+      }
       const needsUser = rt.state.askedUser
         ? true
         : await (async () => {
@@ -652,7 +664,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       const worker = resolveRole("worker", ctx);
       if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
         rt.autoHandoffDone = true;
-        handoffToWork(rt.state, worker, text || "Implement the plan above.");
+        handoffToWork(rt.state, worker, text);
         updateStatus(ctx);
         log("boss did not delegate — handing the plan to the worker automatically");
         if (rt.config.ux.toast) {
@@ -662,8 +674,7 @@ export default function autorouter(pi: ExtensionAPI): void {
           {
             customType: "autorouter-autohandoff",
             content:
-              "The boss produced this plan and did not delegate. Implement it:" +
-              (text ? `\n\n${text}` : " (see the plan above)"),
+              "The boss produced this plan and did not delegate. Implement it:\n\n" + text,
             display: false,
           },
           { deliverAs: "followUp", triggerTurn: true },
@@ -876,38 +887,3 @@ export default function autorouter(pi: ExtensionAPI): void {
   });
 }
 
-/**
- * Text of the last assistant message.
- *
- * Used when the boss produced a plan but never delegated: that message *is* the
- * plan, and it becomes the worker's task. Content may be a string or blocks.
- */
-function lastAssistantText(messages: unknown[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i] as { role?: string; content?: unknown } | undefined;
-    if (!m || typeof m !== "object" || m.role !== "assistant") continue;
-    if (typeof m.content === "string") return m.content.trim();
-    if (Array.isArray(m.content)) {
-      return m.content
-        .map((b) => (typeof (b as { text?: unknown })?.text === "string" ? (b as { text: string }).text : ""))
-        .join("\n")
-        .trim();
-    }
-    return "";
-  }
-  return "";
-}
-
-/** The last assistant message, when it ended in a provider error. */
-function lastAssistantError(event: any): { message: string } | null {
-  const messages: any[] = Array.isArray(event?.messages) ? event.messages : [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (!m || typeof m !== "object" || m.role !== "assistant") continue;
-    if (m.stopReason === "error" && typeof m.errorMessage === "string") {
-      return { message: m.errorMessage };
-    }
-    return null;
-  }
-  return null;
-}
