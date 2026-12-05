@@ -95,25 +95,8 @@ export interface StatusPanelInput {
   cooldowns: Array<{ provider: string; model: string; remainingMs: number }>;
   judgeModel: string;
   windowGlyphs: Tier[];
-  orchestration: {
-    mode: string;
-    active: boolean;
-    detail?: string;
-    audit: string | null;
-    /** Cumulative worker spend this task (Money section row; omitted when 0). */
-    spend?: number;
-    workers?: number;
-  };
-  configSource: { source: "project" | "user" | "default"; path: string | null; userLayerExists: boolean };
-  /**
-   * The active per-session profile (SPEC §9.6). `name` is null when no
-   * profile is selected. `judgeFollowsFastChain` is true when the profile
-   * replaced the Fast chain AND the Judge runs in `fast-chain` mode — the
-   * Judge chain IS the Fast chain there, so the coupling is disclosed
-   * rather than left to be discovered.
-   */
-  profile: { name: string | null; judgeFollowsFastChain: boolean; defined: boolean };
-  now: number;
+   configSource: { source: "project" | "user" | "default"; path: string | null; userLayerExists: boolean };
+   now: number;
 }
 
 export interface ChainModelRow {
@@ -150,10 +133,8 @@ export interface StatusPanelData {
     tierLabel: string;
     models: ChainModelRow[];
   }>;
-  health: { judgeModel: string; cooldownCount: number; windowGlyphs: Tier[]; orchLine: string; auditLine: string; profileLine: string };
-  /** Money-section row for orchestrated worker spend; null when nothing recorded. */
-  orchestrationSpendLine: { cost: number; workers: number } | null;
-  gearLine: { label: string; barPct: number; downgradeMemory: number; cacheAware: boolean };
+  health: { judgeModel: string; cooldownCount: number; windowGlyphs: Tier[] };
+   gearLine: { label: string; barPct: number; downgradeMemory: number; cacheAware: boolean };
   otherGears: Array<{ cmd: string; label: string; barPct: number }>;
   configLine: string;
 }
@@ -271,19 +252,8 @@ export function assembleStatusData(input: StatusPanelInput): StatusPanelData {
       judgeModel: input.judgeModel,
       cooldownCount: input.cooldowns.length,
       windowGlyphs: input.windowGlyphs,
-      orchLine: `orchestration: 🪄 ${input.orchestration.mode}${input.orchestration.active ? `, ACTIVE${input.orchestration.detail ? ` (${input.orchestration.detail})` : ""}` : ", idle"}`,
-      auditLine: `audit: ${input.orchestration.audit ?? "—"}`,
-      profileLine: input.profile.name
-        ? `profile 📋 ${input.profile.name} (this session only)` +
-          (input.profile.defined ? "" : " ⚠ no longer defined — using the configured chains") +
-          (input.profile.judgeFollowsFastChain ? " · judge follows this profile's Fast chain" : "")
-        : `profile 📋 none (using the configured chains)`,
-    },
-    orchestrationSpendLine:
-      input.orchestration.spend && input.orchestration.spend > 0
-        ? { cost: input.orchestration.spend, workers: input.orchestration.workers ?? 0 }
-        : null,
-    gearLine,
+     },
+     gearLine,
     otherGears,
     configLine,
   };
@@ -364,13 +334,7 @@ export class StatusPanel {
         `  spent   ${formatUsd(data.money.actualTotal)}  ` +
           `fast ${dim(fastBlocks)} ${data.money.pctFast}% · smart ${accent(smartBlocks)} ${data.money.pctSmart}%`,
       );
-      if (data.orchestrationSpendLine) {
-        add(
-          `  orchestration  ${formatUsd(data.orchestrationSpendLine.cost)}  ` +
-            dim(`(${data.orchestrationSpendLine.workers} workers)`),
-        );
-      }
-    }
+     }
     if (data.speedLine) {
       add(
         `  speed   ${data.speedLine.current} tok/s (avg ${data.speedLine.avg}) · ${data.speedLine.totalTokens} tokens`,
@@ -393,16 +357,14 @@ export class StatusPanel {
 
     // Health
     section("Health");
-    add(`  ${data.health.profileLine}`);
-    add(`  judge 🧭 ${data.health.judgeModel} · cooldowns: ${data.health.cooldownCount}`);
+     add(`  judge 🧭 ${data.health.judgeModel} · cooldowns: ${data.health.cooldownCount}`);
     if (data.health.windowGlyphs.length > 0) {
       const glyphs = data.health.windowGlyphs
         .map((t) => (t === "smart" ? accent("●") : muted("●")))
         .join("");
       add(`  recent turns  ${glyphs}   ${dim("● smart · ● fast")}`);
     }
-    add(`  ${data.health.orchLine} · ${data.health.auditLine}`);
-    blank();
+     blank();
 
     // How routing decides (plain language — no theta jargon)
     section("How routing decides");

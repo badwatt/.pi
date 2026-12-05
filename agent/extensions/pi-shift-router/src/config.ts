@@ -8,8 +8,7 @@
 
 import { readFile, writeFile, access, mkdir } from "node:fs/promises";
 import { appendRouterLog } from "./log.js";
-import { DECISION_API_TYPE } from "./judge.js";
-import { classifierEndpoint, findClassifierModel } from "./decision.js";
+ import { classifierEndpoint, findClassifierModel } from "./decision.js";
 import { homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import {
@@ -21,10 +20,8 @@ import {
   type ProviderEntry,
   type StoredModel,
   type ProviderEndpoint,
-  type SessionProfile,
-  DEFAULT_CONFIG,
+   DEFAULT_CONFIG,
   TIERS,
-  ORCHESTRATION_LIMITS,
 } from "./types.js";
 
 import { resolveDefaults } from "./pi-default.js";
@@ -301,31 +298,7 @@ export function isModelUnavailable(
  *   1. fast tier's models in priority order (each with valid auth)
  *   2. cheapest model with valid auth (global fallback)
  */
-/**
- * Legacy decision endpoints are deprecated (issue #54): they are the router's
- * own protocol client, kept for hosts without pi's classifier layer and for
- * hand-configured endpoints. Warn once per endpoint per process — a log line
- * per turn would be noise, and silence would hide the migration.
- */
-const legacyDecisionWarned = new Set<string>();
-
-function warnLegacyDecisionEndpoint(endpoint: ProviderEndpoint): void {
-  if (endpoint.classifier || endpoint.apiType !== DECISION_API_TYPE) return;
-  const key = `${endpoint.provider}/${endpoint.modelId}`;
-  if (legacyDecisionWarned.has(key)) return;
-  legacyDecisionWarned.add(key);
-  appendRouterLog(
-    `[ShiftRouter] Decision judge ${key} uses the legacy ${DECISION_API_TYPE} transport ` +
-      `(deprecated) — switch to a pi classifier model in /router config`,
-  );
-}
-
-/** Test seam: forget which endpoints were already warned about. */
-export function resetLegacyDecisionWarnings(): void {
-  legacyDecisionWarned.clear();
-}
-
-/**
+ /**
  * Resolve ONE `provider/model` into an endpoint: registry first (pi owns the
  * catalog and credentials), store + auth.json as the fallback (SPEC §5.4).
  */
@@ -507,24 +480,16 @@ export async function resolveJudgeEndpoints(
   }
   if (mode === "fast-chain") return resolveFastEndpoints(config, storeOverride, authOverride, env, registry);
 
-  const store = storeOverride ?? (await loadModelsStore());
-  const auth = authOverride ?? (await loadAuthStore());
   const primary: ProviderEndpoint[] = [];
   const models = [...(config.routing.judge?.models ?? [])].sort((a, b) => a.priority - b.priority);
   for (const ref of models) {
-    // Native path first (issue #54): a ref that names a model in pi's
-    // classifier catalog runs through `registry.classify()`, so pi resolves
-    // the key and the router never speaks the protocol itself. Synchronous
-    // catalog read — no auth probe, no network.
+    // A decision judge must name a model in pi's classifier catalog: the call
+    // then runs through `registry.classify()`, so pi resolves the key and the
+    // router never speaks the protocol itself. Synchronous catalog read — no
+    // auth probe, no network.
     const classifier = mode === "decision" ? findClassifierModel(registry, ref.provider, ref.model) : null;
-    if (classifier) {
-      primary.push(classifierEndpoint(ref.provider, classifier));
-      continue;
-    }
-    const ep = await resolveEndpoint(ref.provider, ref.model, store, auth, env, registry);
-    if (ep) primary.push(ep);
+    if (classifier) primary.push(classifierEndpoint(ref.provider, classifier));
   }
-  for (const ep of primary) warnLegacyDecisionEndpoint(ep);
 
   // The judge ladder (SPEC §8.6), expressed as one ordered list so a single
   // `classify()` walk covers BOTH failure kinds in the same turn:
@@ -601,61 +566,23 @@ export function validateConfig(config: ShiftRouterConfig, store: ModelsStore): s
 
 // ─── Config loading (user → project merge) ────────────────────────
 
-/**
- * A config saved before v1.8.1 carries the old default budget (3). The value is
- * usually a snapshot of the default, not a decision — a wizard save writes the
- * whole merged object, which is why 3 sits in ~/.pi/agent/pi-shift-router.json
- * on machines whose owner never touched it. Raise exactly the legacy default;
- * any other value is the user's own.
+ /**
+ * The config the router actually runs on: the saved config with every
+ * `pi/defaultModel` chain entry resolved through pi's user `settings.json`.
  *
- * Mutates in place; returns true when it fired (the caller logs once).
+ * Single merge point — no consumer re-resolves the alias itself. Pure:
+ * `base` is never mutated and the tier chains are fresh arrays, so the
+ * resolution can never leak into the config that gets written to disk.
  */
-export function migrateLegacyOrchestrationDefaults(config: ShiftRouterConfig): boolean {
-  const { maxRounds } = config.orchestration;
-  if (maxRounds !== ORCHESTRATION_LIMITS.maxRounds.legacyDefault) return false;
-  config.orchestration.maxRounds = ORCHESTRATION_LIMITS.maxRounds.fallback;
-  return true;
-}
-
-/**
- * Apply a named per-session profile to the base config (SPEC §9.6).
- *
- * This is the **single merge point** — no consumer re-applies the profile
- * itself; the router simply reads the effective config everywhere.
- *
- * Semantics:
- *   - no profile selected, or an unknown name → the base is returned
- *     **by identity** (no copy, no allocation). With no profile selected the
- *     router's behaviour is byte-identical to having no profile feature.
- *   - a profile's `fast` / `smart` **replaces** that tier's chain wholesale.
- *     Replace, not append: the user's mental model is "this session's Fast
- *     tier *is* Haiku", and an appending profile would leave them unable to
- *     tell which models are live.
- *   - a tier the profile omits keeps the base chain.
- *
- * Pure: `base` is never mutated, and the returned tier chains share no
- * mutable state with it — so the effective config can never leak into the
- * base that gets written to disk.
- */
-export function applyProfile(
-  base: ShiftRouterConfig,
-  name: string | null | undefined,
-): ShiftRouterConfig {
-  const profile: SessionProfile | undefined = name ? base?.profiles?.[name] : undefined;
+export function withPiDefaults(base: ShiftRouterConfig): ShiftRouterConfig {
   const settings = join(PI_AGENT_DIR, "settings.json");
-  const effective: ShiftRouterConfig = {
+  return {
     ...base,
     tiers: {
-      fast: { ...base.tiers.fast, models: resolveDefaults(profile?.fast ?? base.tiers.fast.models, settings) },
-      smart: { ...base.tiers.smart, models: resolveDefaults(profile?.smart ?? base.tiers.smart.models, settings) },
+      fast: { ...base.tiers.fast, models: resolveDefaults(base.tiers.fast.models, settings) },
+      smart: { ...base.tiers.smart, models: resolveDefaults(base.tiers.smart.models, settings) },
     },
   };
-  return effective;
-}
-
-/** Names of the defined profiles (SPEC §9.6) — empty when none are defined. */
-export function listProfiles(base: ShiftRouterConfig): string[] {
-  return Object.keys(base?.profiles ?? {});
 }
 
 /**
@@ -679,13 +606,6 @@ export async function loadConfig(cwd: string): Promise<ShiftRouterConfig> {
   const merged: ShiftRouterConfig = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
   deepMerge(merged as unknown as Record<string, unknown>, userCfg);
   deepMerge(merged as unknown as Record<string, unknown>, projectCfg);
-  if (migrateLegacyOrchestrationDefaults(merged)) {
-    appendRouterLog(
-      `[ShiftRouter] orchestration.maxRounds: ${ORCHESTRATION_LIMITS.maxRounds.legacyDefault} → ` +
-      `${ORCHESTRATION_LIMITS.maxRounds.fallback} (legacy default, not a user choice) — ` +
-      `change it in /router config → 🪄 Orchestration`,
-    );
-  }
   _config = merged;
 
   // Track which layer is authoritative (project if it exists, else user;

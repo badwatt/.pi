@@ -21,14 +21,8 @@ import type {
 } from "./types.js";
 import { detectFailoverError } from "./failover.js";
 
-/** The router's two questions. Named constants keep the request and the parse in sync. */
+/** The router's question. The name keeps the request and the parse in sync. */
 export const TIER_QUESTION = "tier";
-export const ORCHESTRATE_QUESTION = "orchestrate";
-
-/** Fixed orchestration criteria (the tier rubric comes from prompts/judge.md). */
-export const ORCHESTRATE_INSTRUCTIONS =
-  "This turn should be orchestrated (a Smart main agent planning phases and delegating " +
-  "to Fast workers) rather than handled inline by a single agent.";
 
 /** Criterion text for the tier question — the same split the LLM judge is given. */
 export const TIER_CRITERIA = {
@@ -36,17 +30,11 @@ export const TIER_CRITERIA = {
   smart: "Complex, ambiguous, high-stakes, cross-cutting, or architecture-level work.",
 } as const;
 
-export const ORCHESTRATE_CRITERIA = {
-  true: "Multi-phase work that benefits from delegation to workers.",
-  false: "Single-agent work; inline execution is appropriate.",
-} as const;
-
-/** The shape pi's `ClassifierContext` expects, narrowed to what the router sends. */
+ /** The shape pi's `ClassifierContext` expects, narrowed to what the router sends. */
 export interface ClassifierContextLike {
   state: { prompt: string };
   questions: {
     tier: { type: "choice"; instructions: string; criteria: Record<string, string> };
-    orchestrate: { type: "bool"; instructions: string; criteria: { true: string; false: string } };
   };
 }
 
@@ -54,7 +42,6 @@ export interface ClassifierContextLike {
 export interface DecisionVerdict {
   tier: Tier;
   confidence?: number;
-  orchestrate?: boolean;
 }
 
 /** A registry that can enumerate and run classifiers (pi ≥ 1.4.0). */
@@ -76,12 +63,7 @@ export function buildClassifierContext(prompt: string, rubric: string): Classifi
         instructions: rubric,
         criteria: { ...TIER_CRITERIA },
       },
-      [ORCHESTRATE_QUESTION]: {
-        type: "bool",
-        instructions: ORCHESTRATE_INSTRUCTIONS,
-        criteria: { ...ORCHESTRATE_CRITERIA },
-      },
-    },
+     },
   };
 }
 
@@ -118,14 +100,9 @@ export function mapClassifierResult(raw: RegistryClassifierResultLike | null | u
       confidence = tierAnswer.confidence;
     }
 
-    const boolAnswer = (answers as Record<string, any>)[ORCHESTRATE_QUESTION];
-    const rawBool = typeof boolAnswer === "number" ? boolAnswer : boolAnswer?.probability;
-    const orchestrate = finite(rawBool) ? rawBool >= 0.5 : undefined;
-
     return {
       tier: choice as Tier,
       ...(confidence !== undefined ? { confidence } : {}),
-      ...(orchestrate !== undefined ? { orchestrate } : {}),
     };
   } catch {
     return null;
@@ -190,19 +167,13 @@ export function statusFromClassifierError(message: string | undefined): string |
 }
 
 /**
- * The wizard's decision-model list: pi's classifier catalog first, then any
- * `models.json` endpoint still marked `typesafe-decisions` (deprecated).
+ * The wizard's decision-model list: pi's classifier catalog, as-is.
  *
- * A model present in both is shown once, as the native entry — the native path
- * is the one that will keep working. Listing comes from a synchronous catalog
- * read: the wizard must not probe auth or network here (issue #52).
+ * A synchronous catalog read: the wizard must not probe auth or network here
+ * (issue #52). Whether a model is *available* is pi's call at call time.
  */
-export function listDecisionChoices(
-  classifiers: readonly RegistryModelLike[],
-  legacyModels: readonly StoredModel[],
-): StoredModel[] {
-  const key = (provider: string, id: string) => `${provider}/${id}`;
-  const native: StoredModel[] = classifiers.map((m) => ({
+export function listDecisionChoices(classifiers: readonly RegistryModelLike[]): StoredModel[] {
+  return classifiers.map((m) => ({
     id: m.id,
     provider: m.provider,
     api: m.api,
@@ -213,14 +184,6 @@ export function listDecisionChoices(
       : undefined,
     name: `${m.name ?? m.id} (pi)`,
   }));
-
-  const seen = new Set(native.map((m) => key(m.provider, m.id)));
-  const legacy = legacyModels
-    .filter((m) => m.api === "typesafe-decisions")
-    .filter((m) => !seen.has(key(m.provider, m.id)))
-    .map((m) => ({ ...m, name: `${m.name ?? m.id} (legacy endpoint — deprecated)` }));
-
-  return [...native, ...legacy];
 }
 
 /**

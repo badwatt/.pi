@@ -17,8 +17,7 @@ export function createRouterState(): RouterState {
     currentTier: "fast",
     currentModelId: null,
     currentProvider: null,
-    activeProfile: null,
-    window: [],
+     window: [],
     manualOverride: { active: false },
     modelCooldowns: createCooldowns(),
     totalOutputTokens: 0,
@@ -32,22 +31,7 @@ export function createRouterState(): RouterState {
       smart: emptyTierUsage(),
     },
     callLog: [],
-    orchestration: {
-      active: false,
-      rounds: 0,
-      escalations: 0,
-      startedAt: null,
-      spend: 0,
-      workerSpends: [],
-      spawned: 0,
-      done: 0,
-      pendingDispatches: 0,
-      workerSpeeds: [],
-      workerFailStreak: 0,
-      goal: null,
-    },
     lastDecision: null,
-    lastAudit: null,
   };
 }
 
@@ -205,13 +189,12 @@ export function analyzeDowngrade(
  * What the router does when **no** judge endpoint can be resolved at all — the
  * bottom rung of the judge ladder (SPEC §8.6): decision endpoints → LLM judge
  * chain → nothing. "Nothing" must look like the plugin is not installed: stop
- * routing, drop any orchestration state, and put the user's own session model
+ * routing and put the user's own session model
  * back if an earlier turn switched it. Pure so the policy is testable without
  * the pi lifecycle.
  */
 export function planNoJudge(state: RouterState): {
   restoreTo: { provider: string; modelId: string } | null;
-  clearOrchestration: boolean;
 } {
   const own = state.sessionModel;
   const switchedAway =
@@ -220,7 +203,6 @@ export function planNoJudge(state: RouterState): {
     // A manual override (/route-force) is an explicit instruction: the bottom
     // rung must not undo it just because the judge is unavailable.
     restoreTo: switchedAway && !state.manualOverride.active ? own! : null,
-    clearOrchestration: state.orchestration.active,
   };
 }
 
@@ -322,10 +304,9 @@ export interface RouteDecision {
   switchTo: ResolvedModel | null;
   action: "upgrade" | "downgrade" | "stay" | "manual" | "enforce";
   /**
-   * The tier the router actually DECIDED on (post-EV, post-hold, post-override).
-   * v1.4.2: orchestration must gate on THIS, not the raw judge verdict — the
-   * two diverge on holds and manual overrides, which produced "CTO loop on
-   * the fast model" when a torn smart verdict held on fast.
+   * The tier the router actually DECIDED on (post-EV, post-hold,
+   * post-override) — it diverges from the raw judge verdict on holds and
+   * manual overrides.
    */
   decisionTier: Tier;
 }

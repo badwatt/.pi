@@ -25,8 +25,7 @@ import {
   TIERS,
   ECONOMIC_MODE_PRESETS,
   LEGACY_SAME_FAMILY_THRESHOLD_DEFAULT,
-  ORCHESTRATION_LIMITS,
-  type JudgeMode,
+   type JudgeMode,
 } from "./types.js";
 import {
   isValidTier,
@@ -42,17 +41,14 @@ import {
   legacyThetaOverride,
   sameFamilyThetaFactor,
 } from "./router.js";
-import { resetOrchestration } from "./orchestrate.js";
-import { appendRouterLog } from "./log.js";
+ import { appendRouterLog } from "./log.js";
 import { computeStats, judgeModelDisplay } from "./stats.js";
-import { resolveJudgeEndpoints, normalizeJudgeMode, listProfiles } from "./config.js";
-import { DECISION_API_TYPE, DECISION_MIN_JUDGE_TIMEOUT_MS } from "./judge.js";
+import { resolveJudgeEndpoints, normalizeJudgeMode } from "./config.js";
+import { DECISION_MIN_JUDGE_TIMEOUT_MS } from "./judge.js";
 import { listClassifierModels, listDecisionChoices, classifierTimeoutFloor } from "./decision.js";
 import { StatusPanel, assembleStatusData, type StatusPanelInput } from "./tui/status-panel.js";
 import { createChainEditor } from "./tui/fallback-chain-editor.js";
-import { createModelPicker } from "./tui/model-picker.js";
-import { editProfiles, profileCount } from "./profiles.js";
-import {
+ import {
   listAvailableModels,
   isModelAvailable,
   refreshRegistry,
@@ -81,8 +77,6 @@ type MenuChoice =
   | "ux"
   | "cache"
   | "judge"
-  | "orch"
-  | "profiles"
   | "refresh"
   | "done"
   | "cancel";
@@ -122,14 +116,11 @@ export function ensureDecisionJudgeTimeout(
 }
 
 /**
- * Models pi can actually *run a turn* with. Decision-protocol endpoints
- * (`typesafe-decisions`) are judge-only: pi has no streaming implementation for
- * them, so choosing one as a Fast/Smart tier model would fail at stream time on
- * every turn. Keeping them out of the tier pickers turns a broken session into
- * "not offered".
+ * Models pi can actually *run a turn* with. Kept as a named step so the tier
+ * pickers stay a single call away from any future judge-only model type.
  */
 export function chatCapableModels(models: StoredModel[]): StoredModel[] {
-  return models.filter((m) => m.api !== DECISION_API_TYPE);
+  return models;
 }
 
 /**
@@ -189,8 +180,6 @@ export function decisionSetupGuide(): string[] {
     "   Only that provider’s credentials are needed; a TypeSafe key is not required.",
     "2. Then: /router config → 🧭 Judge → 🧮 Decision model (Beta)",
     "   The list comes from pi's own classifier catalog — no models.json edit",
-    "Older pi? Hand-configured endpoints still work:",
-    `   models.json → "api": "${DECISION_API_TYPE}" (deprecated, logs a notice)`,
     "Saved as-is; if it stops answering, routing falls back and tells you",
     "Meanwhile: the router keeps judging with your LLM judge — no stall",
     "Beta: less battle-tested than an LLM judge — the router falls back either way",
@@ -238,9 +227,9 @@ function sameFamilyFactorDisplay(config: ShiftRouterConfig): string {
  * Persist the config to the authoritative layer.
  *
  * The parameter is deliberately named `base`: it MUST be the on-disk config,
- * never the EFFECTIVE config (base merged with the selected profile).
+ * never the config this session is running with.
  * `saveConfig` writes the whole snapshot, so an effective config would put
- * this session's profile chains into the user's global file (SPEC §9.6).
+ * this session's chains into the user's global file.
  */
 async function persistConfig(base: ShiftRouterConfig, cwd: string): Promise<boolean> {
   const path = getConfigPath();
@@ -266,33 +255,7 @@ function formatConfigSource(): string {
   return "Config: defaults (no config file yet — saving creates one)";
 }
 
-/**
- * The tier chain as a short "provider/model, provider/model" string — used
- * to tell the user what a profile selection actually changed (SPEC §9.6).
- */
-function chainSummary(config: ShiftRouterConfig, tier: Tier): string {
-  const models = config.tiers[tier]?.models ?? [];
-  if (models.length === 0) return "(empty)";
-  return models.map((m) => `${m.provider}/${m.model}`).join(", ");
-}
-
-/**
- * The "— active: …" part of the `/router profile` listing (SPEC §9.6).
- *
- * A profile that was removed from the config while it was selected is
- * STALE: the session runs the configured chains, so saying so is the honest
- * answer — otherwise the user sees "active: gone" next to chains that have
- * nothing to do with it.
- */
-export function describeActiveProfile(active: string | null, defined: string[]): string {
-  if (active === null) return "none";
-  if (!defined.includes(active)) {
-    return `${active} ⚠ no longer defined, using the configured chains`;
-  }
-  return active;
-}
-
-/**
+ /**
  * Map a wizard option label to its menu action.
  *
  * Labels carry decorative emoji prefixes (🦾 🧠 🔒 …); matching on those is
@@ -306,12 +269,10 @@ export function describeActiveProfile(active: string | null, defined: string[]):
 export function matchMenuChoice(label: string): MenuChoice {
   if (label.includes("Model catalog")) return "refresh";
   if (label.includes("Cache-aware")) return "cache";
-  if (label.includes("Orchestration")) return "orch";
-  if (label.includes("Judge")) return "judge";
-  // Before the tier checks: the Profiles row must not be swallowed by a
+   if (label.includes("Judge")) return "judge";
+  // Before the tier checks: the Fast row must not be swallowed by a
   // "Fast"/"Smart" substring.
-  if (label.includes("Profiles")) return "profiles";
-  if (label.includes("Fast")) return "fast";
+   if (label.includes("Fast")) return "fast";
   if (label.includes("Smart")) return "smart";
   if (label.includes("UX")) return "ux";
   if (label.includes("Save")) return "done";
@@ -334,9 +295,7 @@ export function wizardMenuLabels(
     `🦾 Fast — ${config.tiers.fast.models.length} model(s)  (engineer: execution, daily coding)`,
     `🧠 Smart — ${config.tiers.smart.models.length} model(s)  (CTO: direction, review, hard problems)`,
     `🧭 Judge — ${judgeSummary(config, decisionCount)}`,
-    `🪄 Orchestration — ${orchestrationSummary(config)}`,
-    `📋 Profiles — ${profileCount(config)} defined`,
-    "🎨 UX settings",
+      "🎨 UX settings",
     "🔒 Cache-aware routing",
     `🔄 Model catalog — refresh now (${modelCount} available)`,
     "💾 Save & exit",
@@ -348,12 +307,7 @@ export function wizardMenuLabels(
  * One line for the main menu: mode, budget, audit state.
  * Pure — the wizard re-renders it after every edit.
  */
-export function orchestrationSummary(config: ShiftRouterConfig): string {
-  const o = config.orchestration;
-  return `${o.mode}, ${o.maxRounds} rounds, audit ${o.audit?.enabled !== false ? "on" : "off"}`;
-}
-
-/**
+ /**
  * Numeric inputs come back as free text. Clamp instead of rejecting: a user
  * who types 99 wants "as many as allowed", not an error dialog. Junk keeps the
  * current value.
@@ -431,8 +385,8 @@ export async function prepareWizardCatalog(
   };
 }
 
-export function decisionModelsFor(registry: ModelRegistryLike | undefined, models: StoredModel[]): StoredModel[] {
-  return listDecisionChoices(listClassifierModels(registry), models);
+export function decisionModelsFor(registry: ModelRegistryLike | undefined): StoredModel[] {
+  return listDecisionChoices(listClassifierModels(registry));
 }
 
 export async function routeConfigWizard(
@@ -440,12 +394,6 @@ export async function routeConfigWizard(
   cwd: string,
   ctx: ExtensionCommandContext,
   catalogOverrides?: WizardCatalogOverrides,
-  session?: {
-    /** The profile currently active in this session. */
-    activeProfile?: string | null;
-    /** Activate a profile for this session — or clear the selection. */
-    onProfileChange?: (name: string | null) => void | Promise<void>;
-  },
 ): Promise<boolean> {
   const registry = (ctx as any).modelRegistry as ModelRegistryLike | undefined;
   const catalogStarted = Date.now();
@@ -495,7 +443,7 @@ export async function routeConfigWizard(
     const models = modelList();
     const choice = await ctx.ui.select(
       "pi-shift-router — Configuration",
-      wizardMenuLabels(config, models.length, decisionModelsFor(registry, models).length),
+      wizardMenuLabels(config, models.length, decisionModelsFor(registry).length),
     );
 
     if (!choice) return "cancel";
@@ -618,7 +566,7 @@ export async function routeConfigWizard(
           ctx.ui.notify("No models match your search", "error");
           continue;
         }
-        const picked = await pickModel(matches, `Search results for "${query.trim()}"`, selectedKey, tier);
+        const picked = await pickModel(matches, `Search results for "${query.trim()}"`, selectedKey);
         if (picked) { cfg.models = [picked]; return; }
         continue;
       }
@@ -629,41 +577,21 @@ export async function routeConfigWizard(
 
       // Step 2: pick model from this provider
       const provModels = byProvider.get(provName)!;
-      const picked = await pickModel(provModels, `Select model from ${provName}`, selectedKey, tier);
+      const picked = await pickModel(provModels, `Select model from ${provName}`, selectedKey);
       if (picked) { cfg.models = [picked]; return; }
     }
   }
 
   /**
-   * Model picker: TUI component with real-time filter + sliding viewport.
-   * Falls back to ctx.ui.select() in non-TUI modes.
+   * Flat picker for the non-TUI path: one select with the full `provider/model`
+   * key in each label. Positional match, never `includes` — one model id is
+   * often a prefix of another (kimi/k2 vs kimi/k2-turbo).
    */
   async function pickModel(
     models: typeof allModels,
     header: string,
     selectedKey: string | null,
-    tier: Tier,
   ): Promise<{ provider: string; model: string; priority: number } | null> {
-    // TUI mode: use the new picker with input + filter + sliding list
-    if (ctx.mode === "tui") {
-      return await ctx.ui.custom<{ provider: string; model: string; priority: number } | null>(
-        (_tui, theme, _keybindings, done) => {
-          return createModelPicker({
-            theme,
-            items: models.map((m) => ({
-              provider: m.provider,
-              id: m.id,
-              cost: { input: m.cost?.input ?? 0 },
-            })),
-            selectedKey,
-            tierLabel: `${tier} (${header})`,
-            onSelect: (r) => done({ provider: r.provider, model: r.model, priority: 1 }),
-            onCancel: () => done(null),
-          });
-        },
-      );
-    }
-
     // Non-TUI fallback: simple select with full key in label
     for (;;) {
       const labels = models.map((m) => {
@@ -742,51 +670,6 @@ export async function routeConfigWizard(
     }
   }
 
-  async function editOrchestration(): Promise<void> {
-    const o = config.orchestration;
-    const limits = ORCHESTRATION_LIMITS;
-    for (;;) {
-      const lines = [
-        toggleRow("Mode — auto: complex turns run as a Smart CTO loop", o.mode === "auto"),
-        `🔁 Max rounds — ${o.maxRounds}  (worker → review rounds per task)`,
-        `🛟 Escalation threshold — ${o.escalationThreshold}  (take over after N consecutive worker failures)`,
-        toggleRow("Acceptance audit — review the CTO's claims post-turn", o.audit?.enabled !== false),
-        "✅ Done",
-      ];
-      const pick = await ctx.ui.select(`🪄 Orchestration Settings ${TOGGLE_LEGEND}`, lines);
-      if (!pick) return;
-      const idx = lines.indexOf(pick);
-      if (idx === 0) {
-        o.mode = o.mode === "auto" ? "off" : "auto";
-      } else if (idx === 1) {
-        const raw = await ctx.ui.input(
-          `Max rounds (${limits.maxRounds.min}–${limits.maxRounds.max}) — one round = one worker → review cycle`,
-          String(o.maxRounds),
-        );
-        if (raw !== undefined) {
-          o.maxRounds = clampInt(raw, limits.maxRounds.min, limits.maxRounds.max, limits.maxRounds.fallback);
-        }
-      } else if (idx === 2) {
-        const raw = await ctx.ui.input(
-          `Escalation threshold (${limits.escalationThreshold.min}–${limits.escalationThreshold.max}) — consecutive worker failures before the CTO takes over`,
-          String(o.escalationThreshold),
-        );
-        if (raw !== undefined) {
-          o.escalationThreshold = clampInt(
-            raw,
-            limits.escalationThreshold.min,
-            limits.escalationThreshold.max,
-            limits.escalationThreshold.fallback,
-          );
-        }
-      } else if (idx === 3) {
-        o.audit = { timeoutMs: o.audit?.timeoutMs ?? 5000, enabled: o.audit?.enabled === false };
-      } else if (idx === 4) {
-        return;
-      }
-    }
-  }
-
   /** Shared: open the chain editor (or a flat picker in non-TUI modes). */
   async function openChainEditor(
     items: ModelRef[],
@@ -829,7 +712,7 @@ export async function routeConfigWizard(
     const judge = config.routing.judge ?? { mode: "fast-chain" as JudgeMode };
     const current: JudgeMode = normalizeJudgeMode(judge);
     const classifiers = await ctx.modelRegistry.getAvailableOfType("classifier");
-    const decisionModels = listDecisionChoices(classifiers, modelList());
+    const decisionModels = listDecisionChoices(classifiers);
     const opts = judgeModeOptions(current, decisionModels.length);
     const picked = await ctx.ui.select("🧭 Judge — the model that picks your model", opts);
     const idx = picked ? opts.indexOf(picked) : -1;
@@ -874,7 +757,7 @@ export async function routeConfigWizard(
     };
     const endpoints = await resolveJudgeEndpoints(candidate, store, auth, process.env, registry);
     const first = endpoints[0];
-    const usable = first && (!!first.classifier || first.apiType === DECISION_API_TYPE);
+    const usable = first?.classifier;
     if (!usable) {
       ctx.ui.notify(
         "pi-shift-router: could not resolve the selected decision model (missing auth or baseUrl). 🧭 Judge mode unchanged.",
@@ -885,13 +768,11 @@ export async function routeConfigWizard(
     config.routing.judge = { mode: "decision", models: items };
     const timeout = ensureDecisionJudgeTimeout(
       config,
-      first.classifier
-        ? classifierTimeoutFloor(first.classifier.api ?? first.apiType)
-        : DECISION_MIN_JUDGE_TIMEOUT_MS,
+      classifierTimeoutFloor(usable.api ?? first.apiType),
     );
     ctx.ui.notify(
       `pi-shift-router: 🧭 Judge = 🧮 decision model ${first.provider}/${first.modelId} ` +
-        (first.classifier ? `(pi classifier: ${first.apiType})` : "(legacy endpoint — deprecated)") +
+        `(pi classifier: ${first.apiType})` +
         (timeout.raised
           ? ` — judgeTimeout ${timeout.from} → ${timeout.to} ms (decision calls need the protocol floor)`
           : "") +
@@ -914,19 +795,6 @@ export async function routeConfigWizard(
       await editCacheAware();
     } else if (choice === "judge") {
       await editJudge();
-    } else if (choice === "orch") {
-      await editOrchestration();
-    } else if (choice === "profiles") {
-      await editProfiles(
-        config,
-        {
-          ctx,
-          allModels: tierModels,
-          isAvailable: (provider, model) => isPiDefault(provider, model) || isModelAvailable(modelSource(), provider, model),
-          setActiveProfile: session?.onProfileChange,
-        },
-        session?.activeProfile ?? null,
-      );
     } else if (choice === "refresh") {
       await refreshCatalog();
     }
@@ -956,105 +824,24 @@ export function registerCommands(
   onConfigChanged: () => void | Promise<void>,
   onManualOverrideTier: (tier: Tier) => void,
   updateStatus: (ui: any) => void,
-  onProfileChange: (name: string | null, ui: any) => void | Promise<void>,
 ): void {
   // ── /router ──────────────────────────────────────────────────
   pi.registerCommand("router", {
     description: "pi-shift-router: show status, enable/disable",
     getArgumentCompletions: (prefix: string) => {
-      const cmds = ["on", "off", "status", "quiet", "verbose", "config", "orchestrate", "eco", "default", "sport", "profile"].filter((c) => c.startsWith(prefix));
-      // "/router profile <prefix>" → complete the profile names.
-      const parts = prefix.trimStart().split(/\s+/);
-      if (parts.length >= 2 && parts[0]!.toLowerCase() === "profile") {
-        const names = listProfiles(getBaseConfig()).filter((n) => n.startsWith(parts[1]!));
-        return names.length > 0 ? names.map((n) => ({ value: `profile ${n}`, label: n })) : null;
-      }
+      const cmds = ["on", "off", "status", "quiet", "verbose", "config", "eco", "default", "sport"].filter((c) => c.startsWith(prefix));
       return cmds.length > 0 ? cmds.map((c) => ({ value: c, label: c })) : null;
     },
     handler: async (args, ctx) => {
-      // `config` is the EFFECTIVE config (what the router is actually
-      // running — base merged with the selected profile); `base` is the
-      // on-disk config. Anything that MUTATES or SAVES must use `base`:
-      // saveConfig writes the whole snapshot, so an effective config would
-      // push this session's profile chains into the user's global file.
+      // `config` is what the router is running with (chains resolved through
+      // pi's default); `base` is the on-disk config. Anything that MUTATES or
+      // SAVES must use `base`: saveConfig writes the whole snapshot, so an
+      // effective config would persist this session's resolution to disk.
       const config = getConfig();
       const base = getBaseConfig();
       const state = getState();
       const rawArgs = args.trim();
       const arg = rawArgs.toLowerCase();
-
-      // ── /router profile [name|off] ───────────────────────────
-      // The selection is SESSION state (SPEC §9.6) — it is never written
-      // to disk. The profile DEFINITIONS live in the base config.
-      if (arg === "profile" || arg.startsWith("profile ")) {
-        const rest = rawArgs.slice("profile".length).trim();
-        const profiles = listProfiles(base);
-        if (!rest) {
-          const items = profiles.length
-            ? profiles.map((n) => `${n === state.activeProfile ? "●" : "○"} ${n}`).join("   ")
-            : "none defined — add a \"profiles\" map to your pi-shift-router.json";
-          ctx.ui.notify(
-            `pi-shift-router: 📋 Profiles: ${items}   — active: ${describeActiveProfile(state.activeProfile, profiles)}`,
-            "info",
-          );
-          return;
-        }
-        if (profiles.includes(rest)) {
-          await onProfileChange(rest, ctx.ui);
-          ctx.ui.notify(
-            `pi-shift-router: 📋 Profile "${rest}" active for this session — ` +
-              // Re-read the config: the selection produced a NEW effective
-              // config object, so the one captured at handler entry is stale.
-              `Fast: ${chainSummary(getConfig(), "fast")} · Smart: ${chainSummary(getConfig(), "smart")}`,
-            "info",
-          );
-          return;
-        }
-        if (rest.toLowerCase() === "off") {
-          await onProfileChange(null, ctx.ui);
-          ctx.ui.notify("pi-shift-router: 📋 Profile cleared — using the configured tier chains", "info");
-          return;
-        }
-        ctx.ui.notify(
-          `pi-shift-router: ⚠ No profile named "${rest}" — nothing changed` +
-            (profiles.length ? ` (defined: ${profiles.join(", ")})` : " (no profiles are defined)"),
-          "warning",
-        );
-        return;
-      }
-
-      if (arg === "orchestrate") {
-        ctx.ui.notify(
-          `pi-shift-router: 🪄 Usage: /router orchestrate auto|off — auto (default): complex tasks → Smart CTO delegates to Fast subagents (requires pi-subagents; without it, plain smart run); off: plain two-tier routing`,
-          "info",
-        );
-        return;
-      }
-      if (arg === "orchestrate auto") {
-        base.orchestration.mode = "auto";
-        await persistConfig(base, ctx.cwd);
-        await onConfigChanged();
-        updateStatus(ctx.ui);
-        ctx.ui.notify("pi-shift-router: 🪄 Orchestration AUTO — complex tasks will run as Smart-orchestrated loops, simple tasks stay on the plain router", "info");
-        return;
-      }
-      if (arg === "orchestrate off") {
-        base.orchestration.mode = "off";
-        resetOrchestration(state);
-        updateStatus(ctx.ui);
-        await persistConfig(base, ctx.cwd);
-        await onConfigChanged();
-        ctx.ui.notify("pi-shift-router: 🪄 Orchestration OFF — back to plain tier routing", "info");
-        return;
-      }
-      if (arg === "orchestrate on") {
-        // Legacy alias: "on" meant the same judge-driven behavior; map to auto.
-        base.orchestration.mode = "auto";
-        await persistConfig(base, ctx.cwd);
-        await onConfigChanged();
-        ctx.ui.notify("pi-shift-router: 🪄 Orchestration AUTO (legacy `on` mapped to auto) — complex tasks orchestrate, simple tasks stay on the plain router", "info");
-        return;
-      }
 
       if (arg === "on") {
         base.enabled = true;
@@ -1073,21 +860,9 @@ export function registerCommands(
         return;
       }
       if (arg === "config") {
-        // The wizard edits the SAVED config — it must never receive the
-        // effective config, or a profile's chains would be written to disk.
-        if (state.activeProfile) {
-          ctx.ui.notify(
-            `pi-shift-router: 📋 Profile "${state.activeProfile}" is active — this wizard edits the SAVED config; ` +
-              `the session keeps running the profile's chains until "/router profile off"`,
-            "warning",
-          );
-        }
-        await routeConfigWizard(base, ctx.cwd, ctx, undefined, {
-          activeProfile: state.activeProfile,
-          // Enabling/disabling a profile from inside the wizard is session
-          // state — the same path the `/router profile` command uses.
-          onProfileChange: (name) => onProfileChange(name, ctx.ui),
-        });
+        // The wizard edits the SAVED config — never the resolved one, or the
+        // pi/defaultModel resolution would be written to disk as a model id.
+        await routeConfigWizard(base, ctx.cwd, ctx);
         await onConfigChanged();
         updateStatus(ctx.ui);
         // Show which layer is now authoritative — a wizard save may have
@@ -1126,7 +901,7 @@ export function registerCommands(
         updateStatus(ctx.ui);
         const theta = (1 / R).toFixed(2);
         // The EFFECTIVE config here: theta is derived from the tier chains
-        // the router will actually use (a profile may have replaced them),
+        // the router will actually use,
         // and routing is shared by reference with the base config.
         const effective = effectiveTheta(config);
         const effNote =
@@ -1244,35 +1019,7 @@ export function registerCommands(
           cooldowns,
           judgeModel: judgeModelDisplay(config),
           windowGlyphs: state.window.slice(-10).map((e) => e.tier),
-          orchestration: {
-            mode: config.orchestration.mode,
-            active: state.orchestration.active,
-            spend: state.orchestration.spend,
-            workers: state.orchestration.done,
-            detail: state.orchestration.active
-              ? `round ${state.orchestration.rounds}/${config.orchestration.maxRounds}, workers ${state.orchestration.done}/${state.orchestration.spawned}` +
-                (state.orchestration.pendingDispatches > 0 ? `, ${state.orchestration.pendingDispatches} in flight` : "")
-              : undefined,
-            audit: state.lastAudit
-              ? state.lastAudit.violations.length > 0
-                ? `⛔ ${state.lastAudit.violations.length} issue(s)${state.lastAudit.llm ? ` (LLM: ${state.lastAudit.llm.verdict})` : ""}`
-                : `✓ clean${state.lastAudit.llm ? ` (LLM: ${state.lastAudit.llm.verdict})` : ""}${state.lastAudit.selfExecuted ? " (self-executed)" : ""}`
-              : null,
-          },
           configSource: getConfigSource(),
-          profile: {
-            name: state.activeProfile,
-            // The Judge chain IS the Fast chain in fast-chain mode, so a
-            // profile that replaced Fast also replaced the Judge. Disclosed
-            // here rather than left to be discovered (SPEC §9.6).
-            judgeFollowsFastChain:
-              state.activeProfile !== null &&
-              normalizeJudgeMode(config.routing.judge) === "fast-chain" &&
-              base?.profiles?.[state.activeProfile]?.fast !== undefined,
-            // A profile that was removed from the config while selected is
-            // stale — the session runs the configured chains.
-            defined: state.activeProfile === null || base?.profiles?.[state.activeProfile] !== undefined,
-          },
           now,
         };
 
@@ -1286,10 +1033,7 @@ export function registerCommands(
       // Default: compact status
       ctx.ui.notify(
         `${config.enabled ? "" : "⛔ "}${formatTierDisplay(state.currentTier, state.currentModelId)}` +
-          `${state.manualOverride.active ? " (manual)" : ""}` +
-          // Which chain set is running — the whole point of a profile is that
-          // it is invisible until you look (SPEC §9.6).
-          `${state.activeProfile ? ` · 📋 ${state.activeProfile}` : ""}`,
+          `${state.manualOverride.active ? " (manual)" : ""}`,
         "info",
       );
     },

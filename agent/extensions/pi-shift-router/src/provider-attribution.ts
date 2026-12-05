@@ -1,7 +1,7 @@
 /**
  * pi-shift-router — provider attribution for our own outbound calls
  *
- * The router calls providers directly (the judge, the orchestrator auditor),
+ * The router calls providers directly (the judge),
  * outside pi's own request path. Some gateways route per session and refuse
  * unattributed requests: OpenCode Go / Zen answers `400 MissingSessionID`
  * unless the call carries `x-opencode-session`, which strands the judge on

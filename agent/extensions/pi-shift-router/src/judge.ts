@@ -25,9 +25,6 @@ import {
 } from "./failover.js";
 import { providerSessionHeaders } from "./provider-attribution.js";
 import {
-  ORCHESTRATE_CRITERIA,
-  ORCHESTRATE_INSTRUCTIONS,
-  TIER_CRITERIA,
   buildClassifierContext,
   decisionTimeoutFor,
   mapClassifierResult,
@@ -84,17 +81,6 @@ function judgeFailureCode(status: number, bodyText: string): string | null {
 }
 
 /**
- * Decision-model protocol (SPEC §8.6) — typed answers + calibrated
- * probabilities instead of generated text (TypeSafe Jev / System One class).
- * The transport is one POST per judgement; all questions travel in one call.
- */
-export const DECISION_API_TYPE = "typesafe-decisions";
-
-export function isDecisionApi(apiType: string): boolean {
-  return apiType === DECISION_API_TYPE;
-}
-
-/**
  * Operational floors for decision endpoints, measured rather than assumed.
  * Live runs against api.typesafe.ai (2026-09-18, 8 calls, 458–2265 input
  * tokens) returned in **1.4–6.6 s**, dominated by service-side inference, not
@@ -107,92 +93,11 @@ export const DECISION_MIN_JUDGE_TIMEOUT_MS = 15000;
 
 export function judgeApiUrl(baseUrl: string, apiType: string): string {
   const base = baseUrl.replace(/\/+$/, "");
-  if (isDecisionApi(apiType)) return `${base}/v1/systemone`;
   if (apiType.startsWith("anthropic")) return `${base}/v1/messages`;
   return `${base}/chat/completions`;
 }
 
-/** Fixed orchestration criteria text (the tier rubric comes from judge.md). */
-
-/**
- * Decision-protocol request body: one `choice` question for the tier and one
- * `noul` (yes/no probability) question for orchestration. Requested explicit
- * orchestration or "smart" intent lives in the tier rubric (judge.md).
- */
-export function buildDecisionRequestBody(
-  endpoint: ProviderEndpoint,
-  prompt: string,
-): Record<string, unknown> {
-  return {
-    model: endpoint.modelId,
-    state: prompt,
-    questions: {
-      tier: {
-        type: "choice",
-        instructions: JUDGE_PROMPT,
-        criteria: { ...TIER_CRITERIA },
-      },
-      orchestrate: {
-        type: "noul",
-        instructions: ORCHESTRATE_INSTRUCTIONS,
-        criteria: { ...ORCHESTRATE_CRITERIA },
-      },
-    },
-  };
-}
-
-/** Read a typed answer from either an `answers` envelope or a bare map. */
-function decisionAnswers(raw: Record<string, unknown>): Record<string, any> {
-  const wrapped = (raw as any)?.answers;
-  return (wrapped && typeof wrapped === "object" ? wrapped : raw) as Record<string, any>;
-}
-
-/**
- * The model version that answered, as the endpoint reports it. Jev returns the
- * resolved id even for an alias request, which is what lets `jev-latest` be the
- * default without losing visibility: a version move shows up in the verbose log
- * instead of quietly shifting the distribution behind `θ`.
- */
-export function resolvedModelOf(raw: Record<string, unknown>): string | undefined {
-  const model = (raw as any)?.model;
-  return typeof model === "string" && model.length > 0 ? model : undefined;
-}
-
-/**
- * Map a decision response onto the router's parse contract (SPEC §8.6).
- * Returns null (⇒ hold) when no usable tier answer is present: a decision model
- * must never be guessed at, and an out-of-set choice is not a verdict.
- */
-export function parseDecisionResponse(raw: Record<string, unknown>): ParsedJudgeResponse | null {
-  try {
-    const answers = decisionAnswers(raw);
-    const tierAnswer = answers?.tier;
-    const choice = typeof tierAnswer?.choice === "string" ? tierAnswer.choice.toLowerCase() : null;
-    if (choice !== "fast" && choice !== "smart") return null;
-
-    const probability = tierAnswer?.probabilities?.[choice];
-    const confidence =
-      typeof probability === "number"
-        ? probability
-        : typeof tierAnswer?.confidence === "number"
-          ? tierAnswer.confidence
-          : undefined;
-
-    const noulRaw = answers?.orchestrate;
-    const noul = typeof noulRaw === "number" ? noulRaw : noulRaw?.noul;
-    const orchestrate = typeof noul === "number" ? noul >= 0.5 : undefined;
-
-    return {
-      tier: choice as Tier,
-      ...(confidence !== undefined ? { confidence } : {}),
-      ...(orchestrate !== undefined ? { orchestrate } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Try to extract a tier answer from text (JSON or keyword). Exported for unit tests. */
+/** Extract a tier answer from text (JSON or keyword). Exported for unit tests. */
 
 /**
  * Safe JSON.stringify that returns the literal string "undefined" when
@@ -282,10 +187,12 @@ async function classifyLLM(
       // Do NOT cool it down — that would block real turns on the model too.
       return { ok: false, code: null };
     }
-    // The id the endpoint says answered — for an alias (`jev-latest`) this is the
-    // version that came back, which is the signal that the distribution under our
+    // The id the endpoint says answered — for an alias this is the version
+    // that came back, which is the signal that the distribution under our
     // threshold may have moved.
-    const resolved = resolvedModelOf(raw);
+    const resolved = typeof (raw as any)?.model === "string" && (raw as any).model.length > 0
+      ? ((raw as any).model as string)
+      : undefined;
     if (verbose && resolved && resolved !== endpoint.modelId) {
       appendRouterLog(
         `[ShiftRouter] Judge version moved: requested ${endpoint.modelId}, answered ${resolved} ` +
@@ -296,15 +203,9 @@ async function classifyLLM(
       tier: answer.tier,
       // Decision endpoints report a measured probability; the routing algorithm
       // treats both sources as measured signal (SPEC §8.6).
-      source: isDecisionApi(endpoint.apiType) ? "decision" : "llm",
-      ...(isDecisionApi(endpoint.apiType) ? { decisionProtocol: endpoint.apiType } : {}),
+      source: "llm",
       ...(answer.confidence !== undefined ? { confidence: answer.confidence } : {}),
       ...(answer.reason !== undefined ? { reason: answer.reason } : {}),
-      // The judge's own orchestration answer (prompt §2, required on smart).
-      // It was parsed since v1.1.0 but never carried into the verdict, so every
-      // path silently fell back to the tier default; the native classifier path
-      // would then disagree with the legacy one on the same answer.
-      ...(answer.orchestrate !== undefined ? { orchestrate: answer.orchestrate } : {}),
       ...(resolved !== undefined ? { resolvedModel: resolved } : {}),
     };
     return { ok: true, result };
@@ -318,7 +219,6 @@ async function classifyLLM(
 }
 
 function buildRequestBody(endpoint: ProviderEndpoint, prompt: string): Record<string, unknown> {
-  if (isDecisionApi(endpoint.apiType)) return buildDecisionRequestBody(endpoint, prompt);
   // Budget enough tokens for reasoning + JSON answer.
   // DeepSeek Reasoner-class models emit `reasoning_content` and the JSON answer in `content`;
   // both are bounded by `max_tokens`. 4000 leaves plenty of room for the chain-of-thought.
@@ -356,12 +256,9 @@ export interface ParsedJudgeResponse {
   confidence?: number;
   /** Ultra-short classification reason (one phrase); absent when not emitted. */
   reason?: string;
-  /** Explicit orchestration signal (true/false); absent when not emitted. */
-  orchestrate?: boolean;
 }
 
 function parseResponse(raw: Record<string, unknown>, apiType: string): ParsedJudgeResponse | null {
-  if (isDecisionApi(apiType)) return parseDecisionResponse(raw);
   try {
     let contentText = "";
     let reasoningText = "";
@@ -391,27 +288,12 @@ export function parseJudgeAnswer(text: string): ParsedJudgeResponse | null {
   if (!tier) return null;
   const confidence = parseConfidenceFromText(text);
   const reason = parseReasonFromText(text);
-  const orchestrate = parseOrchestrateFromText(text);
   const out: ParsedJudgeResponse = { tier };
   if (confidence !== undefined) out.confidence = confidence;
   if (reason !== undefined) out.reason = reason;
-  if (orchestrate !== undefined) out.orchestrate = orchestrate;
   return out;
 }
 
-/**
- * Extract the Judge's explicit orchestration signal from its answer string.
- * Accepts a JSON `orchestrate: true/false` field (or loose `orchestrate=`).
- * Returns undefined when absent or unparseable (older prompt / model chose
- * not to emit) — the caller decides the fallback.
- */
-function parseOrchestrateFromText(text: string): boolean | undefined {
-  const jsonMatch = text.match(/"\s*orchestrate\s*"\s*:\s*(true|false)/i);
-  if (jsonMatch) return jsonMatch[1]!.toLowerCase() === "true";
-  const looseMatch = text.match(/["']?orchestrate["']?\s*[:=]\s*(true|false)/i);
-  if (looseMatch) return looseMatch[1]!.toLowerCase() === "true";
-  return undefined;
-}
 
 /**
  * Extract the short classification reason from a Judge answer string.
@@ -524,7 +406,6 @@ async function classifyClassifier(
         source: "decision",
         decisionProtocol: protocol,
         ...(verdict.confidence !== undefined ? { confidence: verdict.confidence } : {}),
-        ...(verdict.orchestrate !== undefined ? { orchestrate: verdict.orchestrate } : {}),
         ...(typeof raw?.model === "string" && raw.model.length > 0 ? { resolvedModel: raw.model } : {}),
       },
     };

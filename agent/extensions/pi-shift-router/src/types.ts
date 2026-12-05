@@ -46,22 +46,12 @@ export interface JudgeResult {
    */
   resolvedModel?: string;
   /**
-   * Which decision protocol produced a `source: "decision"` verdict
-   * (v1.7.3+): a pi classifier api (`typesafe-system-one`,
-   * `openai-decisions`, `cloudflare-workers-ai-system-one`, …) for the native
-   * path, or the legacy `typesafe-decisions` marker. Telemetry only — the
-   * routing algorithm treats every decision verdict the same way.
+   * Which pi classifier api produced a `source: "decision"` verdict
+   * (`typesafe-system-one`, `openai-decisions`,
+   * `cloudflare-workers-ai-system-one`, …). Telemetry only — the routing
+   * algorithm treats every decision verdict the same way.
    */
   decisionProtocol?: string;
-  /**
-   * Judge's explicit orchestration signal (v1.1.0+). true = task is large
-   * enough / decomposable enough that the Smart tier should orchestrate
-   * Fast subagents instead of running the turn directly; false = Smart
-   * runs the turn directly. Absent (older prompt / model didn't emit) =
-   * no opinion — caller falls back to the tier-based default (smart →
-   * orchestrate), preserving v1.0.0 behavior.
-   */
-  orchestrate?: boolean;
 }
 
 /** A reference to a specific model in a specific provider */
@@ -187,190 +177,13 @@ export interface ShiftRouterConfig {
   };
   routing: RoutingConfig;
   ux: UXConfig;
-  /** Task-level orchestration (SPEC §9.3, planned v1.0.0). Default off — opt-in. */
-  orchestration: OrchestrationConfig;
-  /**
-   * Named per-session presets (SPEC §9.6). A profile is a *definition* — a
-   * static, reusable set of tier chains. The *selection* is session state
-   * (`RouterState.activeProfile`) and is never written here.
-   *
-   * Absent means "no profiles defined" — the key is deliberately not present
-   * in DEFAULT_CONFIG, so an untouched config file stays untouched.
-   */
-  profiles?: Record<string, SessionProfile>;
 }
 
-/**
- * A named preset of tier chains (SPEC §9.6).
- *
- * Tier chains only: a profile says "in this session, the Fast tier is X and
- * the Smart tier is Y". It deliberately does NOT carry `routing`, `ux` or
- * `orchestration` — those are global behaviour, not a per-session model
- * preference.
- */
-export interface SessionProfile {
-  /** Replaces `tiers.fast.models` wholesale when present. */
-  fast?: ModelRef[];
-  /** Replaces `tiers.smart.models` wholesale when present. */
-  smart?: ModelRef[];
-}
-
-/**
- * Task-level orchestration (SPEC §9.3). When active AND Judge says complex,
- * the main agent runs the Smart model with an orchestrator instruction: it
- * plans, delegates implementation to Fast subagents (via the subagent tool),
- * reviews each result, and loops until clean — with plugin-side hard caps.
- *
- * Default "auto" (this is a v1.0.0 feature — shipped on by default so users
- * experience it; anyone who prefers plain routing runs `/router orchestrate
- * off`). All fields optional — an existing config without `orchestration.*`
- * parses unchanged (deepMerge from DEFAULT_CONFIG).
- */
-export interface OrchestrationConfig {
-  /**
-   * Mode. "auto" (default): Judge-driven — simple tasks (fast verdict) keep
-   * the plain router; complex tasks (smart verdict) escalate to
-   * Smart-orchestrated execution. "off": never orchestrate — byte-for-byte
-   * today's router. There is no "always" mode: orchestration is never forced
-   * on simple work.
-   */
-  mode: "auto" | "off";
-  /** Max review/delegate rounds before Smart takes over (hard cap). */
-  maxRounds: number;
-  /** A worker failing ≥N times → Smart takes over the phase itself. */
-  escalationThreshold: number;
-  /** Skip orchestration when the Smart tier model can't be resolved. */
-  requireSmartModel: boolean;
-  /**
-   * Post-turn acceptance audit (托底 review). When enabled, the plugin runs
-   * a deterministic completeness check on every orchestrated turn and (when
-   * the audit LLM is reachable) a small verification pass over the CTO's
-   * summary vs the worker results. The audit is a hard *fallback*: it never
-   * blocks the completed turn, but it flags ungrounded acceptance (e.g. the
-   * CTO claimed "done" without reviewing) in logs / toast / `/router status`.
-   */
-  audit?: OrchestrationAuditConfig;
-}
-
-/** Configuration for the orchestration acceptance audit (SPEC §9.3). */
-export interface OrchestrationAuditConfig {
-  /** Run the audit at the end of every orchestrated turn. Default true. */
-  enabled: boolean;
-  /** Max ms for the LLM audit call (best-effort; deterministics always run). */
-  timeoutMs: number;
-}
-
-/**
- * Result of the post-turn acceptance audit for one orchestrated turn.
- * Stored on `RouterState.lastAudit` (survives orchestration state reset)
- * and surfaced in logs / toast / `/router status`.
- */
-export interface OrchestrationAudit {
-  /** Epoch ms when the audit ran (agent_end of the orchestrated turn). */
-  auditedAt: number;
-  /** All spawned workers returned (done === spawned). False if a worker never reported back. */
-  complete: boolean;
-  /** Final assistant message looks like a CTO summary (output-contract markers). */
-  hasCtoSummary: boolean;
-  /** The task ended at a hard cap (maxRounds / escalationThreshold reached). */
-  capHit: boolean;
-  /** True when the orchestrated turn self-executed (spawned = 0, no LLM audit). */
-  selfExecuted?: boolean;
-  /** Deterministic violation strings (empty when the turn was clean). */
-  violations: string[];
-  /** LLM audit verdict (optional — only when the audit LLM call succeeded). */
-  llm?: {
-    /** "pass" or "flag". */
-    verdict: "pass" | "flag";
-    /** Specific issues the auditor found (human-readable). */
-    issues: string[];
-  };
-}
-
-/** Orchestration lifecycle state (session-scoped, not persisted). */
-/** Per-worker cost attribution record (v1.5.0). */
-export interface WorkerSpendRecord {
-  /** USD attributed to this worker (usage.cost.total from the tool result). */
-  cost: number;
-  /** Output tokens the worker produced. */
-  outputTokens: number;
-  /** Spawn→result wall time, or null when the spawn start was lost. */
-  elapsedMs: number | null;
-  /** Epoch ms of the tool_result. */
-  at: number;
-}
-
-export interface OrchestrationState {
-  /** Is the main agent currently running as an orchestrator? */
-  active: boolean;
-  /** Rounds consumed this task (hard cap: maxRounds). */
-  rounds: number;
-  /** Workers escalated this task (hard cap: escalationThreshold). */
-  escalations: number;
-  /** Epoch ms when the current orchestration task started. */
-  startedAt: number | null;
-  /** Estimated spend so far (USD) — hard budget guard. */
-  spend: number;
-  /** Per-worker spend ledger (bounded, oldest dropped) for /router status. */
-  workerSpends: WorkerSpendRecord[];
-  /** Subagent workers spawned during this orchestration task. */
-  spawned: number;
-  /** Subagent workers completed (tool_result or subagent-notify) this task. */
-  done: number;
-  /**
-   * Spawn calls dispatched but not yet settled (SPEC §9.3 v1.8.1). A
-   * background launch returns a receipt, not a result; until the matching
-   * completion arrives this counter keeps the worker "in flight" so caps,
-   * telemetry and the audit do not mistake a dispatch for delivered work.
-   */
-  pendingDispatches: number;
-  /**
-   * Per-worker throughput readings (tokens/sec), one per completed worker
-   * this task. Drives the "~N tok/s" segment of the workers status-bar
-   * label — the MEDIAN across completed workers (spike-proof, v1.4.2), not
-   * a single worker, so concurrent completions don't make the display
-   * jumpy and one artifact reading can't dominate.
-   */
-  workerSpeeds: number[];
-  /**
-   * Consecutive failed worker results this task (SPEC §9.3 escalation).
-   * A failed subagent result increments it; when it reaches
-   * `config.orchestration.escalationThreshold` it is counted as an
-   * escalation and reset. A successful result resets it. Drives the hard
-   * "Smart takes over the phase" cap — plugin-enforced, not prompt-side.
-   */
-  workerFailStreak: number;
-  /**
-   * Snapshot of the user's original prompt for this orchestrated turn.
-   * Captured at `enterOrchestration` (before_agent_start) and fed to the
-   * post-turn acceptance audit so it can verify **goal alignment** — the
-   * delivered work matches what the user asked for, not just that the CTO
-   * claimed success. Null until the first orchestrated turn starts.
-   */
-  goal: string | null;
-}
-
-/**
- * Editable bounds for `/router config` → 🪄 Orchestration.
- *
- * The budget was 3 from v1.0.0 (2026-08-13) to v1.8.1: a placeholder chosen
- * before delegation worked, when a "round" meant any subagent result. The first
- * real orchestrated task (2026-11-13: 4 modules, 2 worker phases, 2 reviews)
- * exhausted it before its closing review. Six covers the P95 phase count of a
- * well-scoped task at roughly 10 minutes and well under $0.30 at observed
- * Fast-tier prices; the escalation threshold stays about failure tolerance,
- * not plan size.
- */
 /** Tools hidden and blocked on a read-only Smart turn when none are configured. */
 export const SMART_READ_ONLY_TOOLS = ["edit", "write"] as const;
 
 /** Default credit-exhausted cooldown: the 6h backoff cap. */
 export const DEFAULT_BILLING_COOLDOWN_MS = 6 * 60 * 60_000;
-
-export const ORCHESTRATION_LIMITS = {
-  maxRounds: { min: 1, max: 20, fallback: 6, legacyDefault: 3 },
-  escalationThreshold: { min: 1, max: 6, fallback: 2 },
-} as const;
 
 /** Default configuration */
 export const DEFAULT_CONFIG: ShiftRouterConfig = {
@@ -406,13 +219,6 @@ export const DEFAULT_CONFIG: ShiftRouterConfig = {
     statusBar: true,
     inlineToast: true,
     routerLogVerbose: false,
-  },
-  orchestration: {
-    mode: "auto",
-    maxRounds: ORCHESTRATION_LIMITS.maxRounds.fallback,
-    escalationThreshold: ORCHESTRATION_LIMITS.escalationThreshold.fallback,
-    requireSmartModel: true,
-    audit: { enabled: true, timeoutMs: 5000 },
   },
 };
 
@@ -544,7 +350,7 @@ export interface AuthStore {
 export interface ProviderEndpoint {
   provider: string;
   baseUrl: string;
-  apiType: string;       // "openai-completions" | "openai-responses" | "anthropic-messages" | "typesafe-decisions" | a pi ClassifierApi
+  apiType: string;       // "openai-completions" | "openai-responses" | "anthropic-messages" | a pi ClassifierApi
   apiKey: string;
   modelId: string;
   /**
@@ -570,18 +376,7 @@ export interface RouterState {
   currentTier: Tier;
   currentModelId: string | null;
   currentProvider: string | null;
-  /**
-   * The active per-session profile (SPEC §9.6) — the name of a preset in
-   * `config.profiles`, or null when none is selected.
-   *
-   * This is **session state, not module state**. `src/config.ts` caches the
-   * merged config in a module-level `_config`, and that module instance
-   * survives a `/new` or `/resume` (pi reuses the cached extension factory
-   * when the cwd is unchanged) — so a module-level selection would leak into
-   * the next session.
-   */
-  activeProfile: string | null;
-  /**
+   /**
    * The model the user was running when the session started (captured once, in
    * `session_start`, before any switch). This is what "as if the plugin were not
    * installed" means: when no judge endpoint can be resolved at all, the router
@@ -628,16 +423,8 @@ export interface RouterState {
    * hypothetical baseline for the savings estimate.
    */
   callLog: CallRecord[];
-  /** Task-level orchestration lifecycle (SPEC §9.3). */
-  orchestration: OrchestrationState;
-  /**
-   * Result of the last orchestration acceptance audit (SPEC §9.3 audit).
-   * Survives orchestration state reset so `/router status` can report it
-   * after the turn that triggered it has ended. Null until the first
-   * orchestrated turn completes.
-   */
+  /** Most recent routing decision, for `/router status`. */
   lastDecision: LastDecision | null;
-  lastAudit: OrchestrationAudit | null;
 }
 
 /** Token counts for one assistant message. */
