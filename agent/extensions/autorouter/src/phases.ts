@@ -9,6 +9,9 @@
 
 import type { Effort, Phase, RoleModel } from "./types.js";
 
+/** Why the boss is reviewing: a failed worker run, or the changes it made. */
+export type ReviewReason = "failure" | "changes";
+
 export interface AutoState {
   phase: Phase;
   /** The model the session was on before autorouter touched it. */
@@ -21,6 +24,8 @@ export interface AutoState {
   /** True when the worker's last tool result was an error. */
   failedInWork: boolean;
   lastError: string | null;
+  /** The user's own request for this task, as written. */
+  task: string | null;
   /** The task the boss handed to the worker, when it delegated. */
   plan: string | null;
   /**
@@ -29,6 +34,10 @@ export interface AutoState {
    * to hand the work over", which the end-of-run handoff acts on.
    */
   answered: boolean;
+  /** Set while a boss review is running; null in every other phase. */
+  reviewReason: ReviewReason | null;
+  /** Rendered change summary handed to a `changes` review, when one was taken. */
+  changeSummary: string | null;
 }
 
 export const createState = (maxRounds: number, userModel: RoleModel | null = null): AutoState => ({
@@ -40,8 +49,11 @@ export const createState = (maxRounds: number, userModel: RoleModel | null = nul
   maxRounds: Math.max(1, Math.floor(maxRounds)),
   failedInWork: false,
   lastError: null,
+  task: null,
   plan: null,
   answered: false,
+  reviewReason: null,
+  changeSummary: null,
 });
 
 /** The boss plans first: the classifier asked for it, or it was unsure. */
@@ -50,6 +62,8 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
   s.boss = boss;
   s.plan = null;
   s.answered = false;
+  s.reviewReason = null;
+  s.changeSummary = null;
 };
 
 /** The worker runs the turn directly (simple task). */
@@ -59,6 +73,13 @@ export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.failedInWork = false;
   s.lastError = null;
   s.answered = false;
+  s.reviewReason = null;
+  s.changeSummary = null;
+};
+
+/** Remember the user's request, for the review prompt later in the task. */
+export const recordTask = (s: AutoState, task: string): void => {
+  s.task = task.trim() || null;
 };
 
 /**
@@ -72,19 +93,39 @@ export const handoffToWork = (s: AutoState, worker: RoleModel, task?: string): b
   return true;
 };
 
+/** Shared entry into a review, so the round cap is enforced in one place. */
+const enterReview = (s: AutoState, boss: RoleModel, reason: ReviewReason): boolean => {
+  if (s.rounds >= s.maxRounds) return false;
+  s.rounds += 1;
+  s.phase = "review";
+  s.boss = boss;
+  s.reviewReason = reason;
+  s.failedInWork = false;
+  s.answered = false;
+  return true;
+};
+
 /**
  * Worker → boss after a failure. One review per failed worker run, capped by
  * `maxRounds` so a boss that keeps re-delegating cannot loop the session.
  */
 export const startReview = (s: AutoState, boss: RoleModel): boolean => {
   if (s.phase !== "work" || !s.failedInWork) return false;
-  if (s.rounds >= s.maxRounds) return false;
-  s.rounds += 1;
-  s.phase = "review";
-  s.boss = boss;
-  s.failedInWork = false;
-  s.answered = false;
-  return true;
+  const ok = enterReview(s, boss, "failure");
+  if (ok) s.changeSummary = null;
+  return ok;
+};
+
+/**
+ * Worker → boss because the changes warrant it, with no failure involved: the
+ * decision model asked for the review, or the worker changed nothing at all
+ * and that silence needs looking at.
+ */
+export const startChangeReview = (s: AutoState, boss: RoleModel, summary: string | null): boolean => {
+  if (s.phase !== "work") return false;
+  const ok = enterReview(s, boss, "changes");
+  if (ok) s.changeSummary = summary;
+  return ok;
 };
 
 /** The boss decided the request needs no code change (it called answer_here). */
@@ -114,6 +155,8 @@ export const finish = (s: AutoState): void => {
   s.phase = "idle";
   s.failedInWork = false;
   s.lastError = null;
+  s.reviewReason = null;
+  s.changeSummary = null;
 };
 
 /** Which role a turn starts on, from the classifier's verdict. */

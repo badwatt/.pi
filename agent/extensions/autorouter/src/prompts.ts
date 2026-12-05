@@ -53,12 +53,40 @@ if the task cannot proceed and the user needs your answer instead. Answering in 
 calling either one is a failure. Round ${state.rounds} of ${state.maxRounds}.`;
 
 /**
+ * The review of a worker run that did NOT fail.
+ *
+ * The changes are in the prompt on purpose: a boss with no shell would otherwise
+ * go hunting with read/grep, spending more than the decision that sent it here.
+ */
+const CHANGE_REVIEW_RULES = (state: AutoState): string => `## Role: BOSS (review the changes)
+
+The worker finished without an error, but the changes need a second opinion before this task is
+accepted. The user asked for:
+
+\`\`\`
+${(state.task ?? "(not recorded)").slice(0, 2000)}
+\`\`\`
+
+What the worker changed:
+
+\`\`\`
+${(state.changeSummary ?? "(no summary was collected)").slice(0, 8000)}
+\`\`\`
+
+Judge the work against the request. Then call **exactly one** tool: \`${HANDOFF_TOOL}\` with a
+corrected task if something is wrong or missing (say what, where, and the acceptance check to
+re-run), or \`${ANSWER_TOOL}\` if the work is acceptable. Do not edit anything yourself — you
+cannot. Round ${state.rounds} of ${state.maxRounds}.`;
+
+/**
  * The instruction block for the phase that is about to run, or undefined when
  * autorouter is not driving.
  */
 export function phaseInstruction(state: AutoState): string | undefined {
   if (state.phase === "plan") return BOSS_RULES;
-  if (state.phase === "review") return REVIEW_RULES(state);
+  if (state.phase === "review") {
+    return state.reviewReason === "changes" ? CHANGE_REVIEW_RULES(state) : REVIEW_RULES(state);
+  }
   if (state.phase === "work") {
     const task = state.plan ? `\n\nThe boss handed you this task:\n\n\`\`\`\n${state.plan}\n\`\`\`` : "";
     return `${WORKER_RULES}${task}`;

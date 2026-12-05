@@ -39,8 +39,30 @@ export interface AutoConfig {
     minConfidence: number;
     /** Worker → review cycles before the boss's answer is final. */
     maxRounds: number;
+    /** When a finished worker run is worth reviewing (see review.ts). */
+    review: ReviewConfig;
   };
   ux: { statusBar: boolean; toast: boolean; log: boolean };
+}
+
+/**
+ * Post-worker review policy.
+ *
+ * A worker that changes nothing is always reviewed, whatever is set here:
+ * that is the one failure a model cannot be asked about, because the question
+ * is asked before the work exists.
+ */
+export interface ReviewConfig {
+  /** Consult the decision model about a complex task's changes. */
+  onComplex: boolean;
+  /** Also consult about simple tasks that edited at least this many files. 0 = off. */
+  simpleMinFiles: number;
+  /**
+   * How sure a "no" must be before it is believed (max(p, 1-p)). Below this the
+   * answer is doubtful and the review happens anyway; 0.7 is deliberately
+   * stricter than the effort threshold, which would accept a coin flip.
+   */
+  confidence: number;
 }
 
 /** A model in pi's decision catalog, as the router uses it. */

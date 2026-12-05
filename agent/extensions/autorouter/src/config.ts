@@ -37,6 +37,9 @@ export const DEFAULT_CONFIG: AutoConfig = {
     classifier: { mode: "decision", models: [], timeoutMs: 5_000 },
     minConfidence: 0.5,
     maxRounds: 2,
+    // Reviewing complex tasks is the default; the simple-task file threshold
+    // stays off until asked for.
+    review: { onComplex: true, simpleMinFiles: 0, confidence: 0.7 },
   },
   ux: { statusBar: true, toast: true, log: false },
 };

@@ -12,6 +12,7 @@
  * are restored.
  */
 
+import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   detectFailoverError,
@@ -21,6 +22,14 @@ import {
   nextInChain,
   type Cooldowns,
 } from "./chains.js";
+import {
+  emptyActivity,
+  hasActivity,
+  noteActivity,
+  renderChangeSummary,
+  type WorkerActivity,
+} from "./changes.js";
+import { askForReview, buildReviewContext, reviewPolicy } from "./review.js";
 import { classifyEffort, resolveClassifiers } from "./classifier.js";
 import { loadConfig, saveConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
@@ -29,7 +38,9 @@ import {
   handoffToWork,
   needsReview,
   phaseForEffort,
+  recordTask,
   recordToolResult,
+  startChangeReview,
   startPlan,
   startReview,
   startWork,
@@ -64,6 +75,8 @@ interface Runtime {
   log: boolean;
   /** pi's configured default model, for the `pi/defaultModel` chain alias. */
   piDefaults: PiDefaults | null;
+  /** What the worker did this task, for the review decision. */
+  activity: WorkerActivity;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -78,6 +91,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     statusBar: true,
     log: false,
     piDefaults: null,
+    activity: emptyActivity(),
   };
 
   const log = (message: string): void => {
@@ -156,6 +170,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     finish(rt.state);
     rt.retryQueued = false;
     rt.autoHandoffDone = false;
+    rt.activity = emptyActivity();
     applyTools(rt.baselineTools);
     // The parked model exists to survive an interruption; a clean end has
     // nothing to recover, so the file goes away.
@@ -189,6 +204,43 @@ export default function autorouter(pi: ExtensionAPI): void {
       now: now(),
       skip: failed,
     });
+  }
+
+  /** The decision models in play, or none when the classifier is off. */
+  function classifyEndpoints(ctx: any): ClassifierModel[] {
+    return rt.config.routing.classifier.mode === "decision"
+      ? resolveClassifiers(rt.config.routing.classifier.models, registry(ctx))
+      : [];
+  }
+
+  /** One git command, best-effort and time-boxed: a hang must not stall a turn. */
+  function gitOutput(cwd: string, args: string[], timeoutMs = 2_000): Promise<string | null> {
+    return new Promise((resolve) => {
+      try {
+        execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer: 1_048_576 }, (err, stdout) => {
+          resolve(err ? null : String(stdout));
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  /**
+   * The change block handed to a review prompt.
+   *
+   * The tool ledger is the reliable half (it is what tells "nothing changed"
+   * from "something changed"); git adds the detail and is allowed to fail — a
+   * session outside a repo still reviews, it just sees less.
+   */
+  async function collectChanges(ctx: any, activity: WorkerActivity): Promise<string> {
+    const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
+    const [status, stat, diff] = await Promise.all([
+      gitOutput(cwd, ["status", "--short"]),
+      gitOutput(cwd, ["diff", "--stat"]),
+      gitOutput(cwd, ["diff"]),
+    ]);
+    return renderChangeSummary({ activity, status, stat, diff });
   }
 
   // ── Session lifecycle ─────────────────────────────────────────
@@ -238,15 +290,18 @@ export default function autorouter(pi: ExtensionAPI): void {
     // mid-task does not hand the worker the "user model" identity.
     if (rt.state.userModel) await saveUserModel(rt.state.userModel);
 
+    // A new task: remember what was asked for (the review prompt needs it) and
+    // start the activity ledger from scratch.
+    recordTask(rt.state, event.prompt);
+    rt.activity = emptyActivity();
+
     const worker = resolveRole("worker", ctx);
     if (!worker) {
       log("no worker model available — leaving routing to pi");
       return;
     }
 
-    const endpoints = rt.config.routing.classifier.mode === "decision"
-      ? resolveClassifiers(rt.config.routing.classifier.models, registry(ctx))
-      : [];
+    const endpoints = classifyEndpoints(ctx);
     const verdict = await classifyEffort(event.prompt, endpoints, {
       registry: registry(ctx),
       timeoutMs: rt.config.routing.classifier.timeoutMs,
@@ -321,6 +376,9 @@ export default function autorouter(pi: ExtensionAPI): void {
         ? event.content
         : "";
     recordToolResult(rt.state, event?.isError === true, text.slice(0, 500));
+    // A FAILED write did not change anything, so it must not count as activity:
+    // otherwise a worker whose only edit was rejected would look productive.
+    if (event?.isError !== true) noteActivity(rt.activity, event?.toolName, event?.input);
   }));
 
   // ── Handoff tool ─────────────────────────────────────────────
@@ -512,6 +570,65 @@ export default function autorouter(pi: ExtensionAPI): void {
           { deliverAs: "followUp", triggerTurn: true },
         );
         return;
+      }
+    }
+
+    // ── Review the changes (no failure involved) ────────────────
+    //
+    // A clean worker run used to end the task unseen, which misses the most
+    // expensive failure there is: work that completed without an error and is
+    // still wrong. The decision model answers one yes/no question about the
+    // changes; a worker that changed NOTHING is reviewed without asking, since
+    // no model can be consulted about work that does not exist.
+    if (rt.state.phase === "work" && rt.state.rounds < rt.state.maxRounds) {
+      const decision = reviewPolicy({
+        changed: hasActivity(rt.activity),
+        complex: rt.state.boss !== null,
+        filesTouched: rt.activity.files.length,
+        simpleMinFiles: rt.config.routing.review?.simpleMinFiles ?? 0,
+        onComplex: rt.config.routing.review?.onComplex ?? true,
+      });
+      if (decision !== "skip") {
+        const changeSummary = await collectChanges(ctx, rt.activity);
+        let wanted = decision === "review-now";
+        if (decision === "ask-model") {
+          const verdict = await askForReview(
+            buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary),
+            classifyEndpoints(ctx),
+            {
+              registry: registry(ctx),
+              timeoutMs: rt.config.routing.classifier.timeoutMs,
+              confidence: rt.config.routing.review?.confidence ?? 0.7,
+            },
+          );
+          // A missing or doubtful verdict reviews: looking costs a turn, not
+          // looking costs a wrong result.
+          wanted = verdict?.review !== false;
+          log(
+            `change review: ${verdict === null ? "no verdict → reviewing" : verdict.review ? "yes" : "no"}` +
+              (verdict?.confidence !== undefined ? ` (conf=${verdict.confidence.toFixed(2)})` : ""),
+          );
+        } else {
+          log("worker changed nothing — reviewing");
+        }
+        if (wanted) {
+          const boss = resolveRole("boss", ctx);
+          if (boss && (await switchRole(boss, ctx, bossToolSet())) && startChangeReview(rt.state, boss, changeSummary)) {
+            updateStatus(ctx);
+            pi.sendMessage(
+              {
+                customType: "autorouter-change-review",
+                content:
+                  "The worker finished without an error. Review the changes before this task is accepted, " +
+                  "then delegate a corrected task or close the turn with answer_here.",
+                display: false,
+              },
+              { deliverAs: "followUp", triggerTurn: true },
+            );
+            if (rt.config.ux.toast) ctx.ui.notify("autorouter: 🧐 boss reviewing the changes", "info");
+            return;
+          }
+        }
       }
     }
 
