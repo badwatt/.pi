@@ -11,24 +11,28 @@ import { isBossPhase } from "./phases.js";
 
 export const HANDOFF_TOOL = "delegate_to_worker";
 export const ANSWER_TOOL = "answer_here";
+export const ASK_TOOL = "ask_user";
 
 const BOSS_RULES = `## Role: BOSS (read-only)
 
 You direct; a separate worker model does the work. You cannot write, edit or run commands —
 those tools are not available, so do not try, and do not retry a blocked call.
 
-Read what you need with read/grep/find/ls. Then end this turn with **exactly one** of these two
+Read what you need with read/grep/find/ls. Then end this turn with **exactly one** of these three
 tools, called on its own:
 
-- \`${HANDOFF_TOOL}\` — the request needs code changed, files written, or commands run. Pass a task
-  the worker can execute without asking questions: goal, constraints, acceptance, files, and what
-  is out of scope. Do not paste file contents into it: reference paths.
+- \`${HANDOFF_TOOL}\` — the request is clear and needs code changed, files written, or commands run.
+  Pass a task the worker can execute without asking questions: goal, constraints, acceptance,
+  files, and what is out of scope. Do not paste file contents into it: reference paths.
+- \`${ASK_TOOL}\` — you need something only the user can tell you (which environment, which of two
+  designs, a missing constraint). Write the question in plain text, call this, and stop: the turn
+  ends and the user answers. Never guess and never hand a question to the worker.
 - \`${ANSWER_TOOL}\` — the request needs no code change at all: a question, an explanation, a
   review, or a decision that is already made. Pass a short \`reason\`; state the answer itself in
   plain text before calling it.
 
-Answering in plain text without calling either tool is a failure: the run cannot tell whether you
-finished or forgot, and the work silently stops. Decide, then call the tool.
+Answering in plain text without calling any tool is a failure: the run cannot tell whether you
+finished, forgot, or are waiting for the user. Decide, then call the tool.
 
 Do not narrate the plan to the user before delegating: the worker's result is what they see.`;
 
@@ -48,9 +52,10 @@ ${(state.lastError ?? "unknown error").slice(0, 1200)}
 \`\`\`
 
 Diagnose it and then call **exactly one** tool: \`${HANDOFF_TOOL}\` with a corrected task (include
-the failure report: what failed, where, and the acceptance check to re-run), or \`${ANSWER_TOOL}\`
-if the task cannot proceed and the user needs your answer instead. Answering in plain text without
-calling either one is a failure. Round ${state.rounds} of ${state.maxRounds}.`;
+the failure report: what failed, where, and the acceptance check to re-run), \`${ASK_TOOL}\` if you
+need the user to decide something before the work can continue, or \`${ANSWER_TOOL}\` if the task
+cannot proceed and the user needs your answer instead. Answering in plain text without calling any
+of them is a failure. Round ${state.rounds} of ${state.maxRounds}.`;
 
 /**
  * The review of a worker run that did NOT fail.
@@ -75,8 +80,8 @@ ${(state.changeSummary ?? "(no summary was collected)").slice(0, 8000)}
 
 Judge the work against the request. Then call **exactly one** tool: \`${HANDOFF_TOOL}\` with a
 corrected task if something is wrong or missing (say what, where, and the acceptance check to
-re-run), or \`${ANSWER_TOOL}\` if the work is acceptable. Do not edit anything yourself — you
-cannot. Round ${state.rounds} of ${state.maxRounds}.`;
+re-run), \`${ASK_TOOL}\` if only the user can settle something, or \`${ANSWER_TOOL}\` if the work is
+acceptable. Do not edit anything yourself — you cannot. Round ${state.rounds} of ${state.maxRounds}.`;
 
 /**
  * The instruction block for the phase that is about to run, or undefined when

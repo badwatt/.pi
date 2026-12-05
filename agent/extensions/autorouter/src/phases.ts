@@ -34,6 +34,12 @@ export interface AutoState {
    * to hand the work over", which the end-of-run handoff acts on.
    */
   answered: boolean;
+  /**
+   * The boss is waiting for the user (it called `ask_user`). Same effect as
+   * `answered` for the automatic handoff — a question must never be handed to
+   * the worker — but kept apart because the two mean different things.
+   */
+  askedUser: boolean;
   /** Set while a boss review is running; null in every other phase. */
   reviewReason: ReviewReason | null;
   /** Rendered change summary handed to a `changes` review, when one was taken. */
@@ -52,6 +58,7 @@ export const createState = (maxRounds: number, userModel: RoleModel | null = nul
   task: null,
   plan: null,
   answered: false,
+  askedUser: false,
   reviewReason: null,
   changeSummary: null,
 });
@@ -62,6 +69,7 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
   s.boss = boss;
   s.plan = null;
   s.answered = false;
+  s.askedUser = false;
   s.reviewReason = null;
   s.changeSummary = null;
 };
@@ -73,6 +81,7 @@ export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.failedInWork = false;
   s.lastError = null;
   s.answered = false;
+  s.askedUser = false;
   s.reviewReason = null;
   s.changeSummary = null;
 };
@@ -102,6 +111,7 @@ const enterReview = (s: AutoState, boss: RoleModel, reason: ReviewReason): boole
   s.reviewReason = reason;
   s.failedInWork = false;
   s.answered = false;
+  s.askedUser = false;
   return true;
 };
 
@@ -131,6 +141,11 @@ export const startChangeReview = (s: AutoState, boss: RoleModel, summary: string
 /** The boss decided the request needs no code change (it called answer_here). */
 export const markAnswered = (s: AutoState): void => {
   s.answered = true;
+};
+
+/** The boss needs something only the user can provide (it called ask_user). */
+export const markAskedUser = (s: AutoState): void => {
+  s.askedUser = true;
 };
 
 /**

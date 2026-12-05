@@ -45,9 +45,11 @@ import {
   startReview,
   startWork,
   markAnswered,
+  markAskedUser,
   type AutoState,
 } from "./phases.js";
-import { HANDOFF_TOOL, ANSWER_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { looksLikeQuestion } from "./text.js";
 import { describeState, statusLabel } from "./status.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { sharedModels } from "./validate.js";
@@ -56,6 +58,9 @@ import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel, Rol
 
 /** Tools a boss phase must never have: the worker's write path. */
 const BOSS_BLOCKED = new Set(["edit", "write", "bash"]);
+
+/** Tools only a boss phase declares; they must never leak into the baseline. */
+const BOSS_ONLY_TOOLS = new Set(["delegate_to_worker", "answer_here", "ask_user"]);
 
 /** Inspector tools the boss is allowed, when the session knows them. */
 const BOSS_INSPECT = ["read", "grep", "find", "ls"];
@@ -129,7 +134,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   /** Boss tools: read-only inspectors the session knows, plus the two exits. */
   function bossToolSet(): string[] {
     const known = availableTools(typeof pi.getAllTools === "function" ? (pi.getAllTools() as any) : []);
-    return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL, ANSWER_TOOL];
+    return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL];
   }
 
   const workerToolSet = (): string[] => [...rt.baselineTools];
@@ -265,7 +270,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       ? { provider: ctx.model.provider, modelId: ctx.model.id ?? ctx.model.modelId }
       : null);
     rt.state = createState(rt.config.routing.maxRounds, own);
-    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => name !== HANDOFF_TOOL && name !== ANSWER_TOOL);
+    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => !BOSS_ONLY_TOOLS.has(name));
     updateStatus(ctx);
   }));
 
@@ -481,6 +486,30 @@ export default function autorouter(pi: ExtensionAPI): void {
     },
   } as never);
 
+  pi.registerTool({
+    name: ASK_TOOL,
+    label: "Ask the user",
+    description:
+      "End the turn to ask the user something only they can answer (which environment, which design, a missing constraint). Write the question in plain text, then call this. The turn ends and the user replies.",
+    promptSnippet: "Ask the user and stop, when only they can settle something",
+    promptGuidelines: [
+      `Use ${ASK_TOOL} instead of guessing: a question handed to the worker is a question nobody answers.`,
+    ],
+    defaultActive: false,
+    parameters: {
+      type: "object",
+      properties: {},
+      required: [],
+    } as never,
+    async execute() {
+      markAskedUser(rt.state);
+      log("boss asked the user — waiting for an answer, not handing off");
+      return {
+        content: [{ type: "text", text: "Noted: your question is now with the user. The turn ends here." }],
+      };
+    },
+  } as never);
+
   // ── End of run: review on failure, restore when done ─────────
 
   pi.on("agent_end", guarded("agent_end", async (event: any, ctx) => {
@@ -543,6 +572,17 @@ export default function autorouter(pi: ExtensionAPI): void {
           return;
         }
       }
+    }
+
+    // A boss that is waiting for the user must be left alone: its text is a
+    // QUESTION, and handing it to the worker answers a question the user never
+    // got to read. Explicit (`ask_user`) or not (the text reads as a question),
+    // the turn ends here and the user replies.
+    if (rt.state.phase === "plan" && (rt.state.askedUser || looksLikeQuestion(lastAssistantText((event as any).messages ?? [])))) {
+      log("boss is waiting for the user — ending the task here");
+      if (rt.config.ux.toast) ctx.ui.notify("autorouter: ❓ boss is waiting for your answer", "info");
+      await finishTask(ctx);
+      return;
     }
 
     // A plan the boss never handed over would end the run with no code written
