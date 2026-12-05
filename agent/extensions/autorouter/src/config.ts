@@ -17,6 +17,7 @@ import { readFile, mkdir, writeFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { AutoConfig } from "./types.js";
+import type { PiDefaults } from "./pi-default.js";
 
 export const AUTOROUTER_CONFIG = "autorouter.json";
 
@@ -150,11 +151,30 @@ async function readPartial(path: string): Promise<Record<string, unknown>> {
   return (await readOptional(path)) ?? {};
 }
 
+/**
+ * pi's startup model, or null.
+ *
+ * Best-effort and read-only: `settings.json` belongs to pi, and autorouter only
+ * needs to know which model a `pi/defaultModel` entry means. Both fields must be
+ * present and non-empty — a half-configured default is not a model.
+ */
+export async function readPiDefaults(): Promise<PiDefaults | null> {
+  const settings = await readOptional(join(PI_AGENT_DIR, "settings.json"));
+  if (!settings) return null;
+  const provider = settings["defaultProvider"];
+  const model = settings["defaultModel"];
+  if (typeof provider !== "string" || provider.length === 0) return null;
+  if (typeof model !== "string" || model.length === 0) return null;
+  return { provider, model };
+}
+
 export interface LoadedConfig {
   config: AutoConfig;
   /** Which layer is authoritative for saves. */
   source: "user" | "project";
   path: string;
+  /** pi's configured startup model, for the `pi/defaultModel` alias. */
+  piDefaults: PiDefaults | null;
 }
 
 export async function loadConfig(cwd: string): Promise<LoadedConfig> {
@@ -174,6 +194,7 @@ export async function loadConfig(cwd: string): Promise<LoadedConfig> {
     source: hasProject ? "project" : "user",
     // Always the NEW user path: the next save migrates the config there.
     path: hasProject ? projectPath : userPath,
+    piDefaults: await readPiDefaults(),
   };
 }
 

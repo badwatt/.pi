@@ -40,6 +40,7 @@ import { HANDOFF_TOOL, ANSWER_TOOL, isReadOnlyPhase, phaseInstruction } from "./
 import { describeState, statusLabel } from "./status.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { sharedModels } from "./validate.js";
+import { expandPiDefault, PI_DEFAULT, type PiDefaults } from "./pi-default.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel, RoleModel } from "./types.js";
 
 /** Tools a boss phase must never have: the worker's write path. */
@@ -61,6 +62,8 @@ interface Runtime {
   autoHandoffDone: boolean;
   statusBar: boolean;
   log: boolean;
+  /** pi's configured default model, for the `pi/defaultModel` chain alias. */
+  piDefaults: PiDefaults | null;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -74,6 +77,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     autoHandoffDone: false,
     statusBar: true,
     log: false,
+    piDefaults: null,
   };
 
   const log = (message: string): void => {
@@ -167,7 +171,9 @@ export default function autorouter(pi: ExtensionAPI): void {
   /** Resolve a role against its chain, honouring cooldowns. */
   function resolveRole(role: "boss" | "worker", ctx: any, skip?: string): RoleModel | null {
     const reg = registry(ctx);
-    return firstInChain(rt.config[role].models, {
+    // The `pi/defaultModel` alias is expanded HERE, not at save time: the chain
+    // then follows pi's current default without a router edit.
+    return firstInChain(expandPiDefault(rt.config[role].models, rt.piDefaults), {
       find: (provider, modelId) => reg?.find?.(provider, modelId),
       cooldowns: rt.cooldowns,
       now: now(),
@@ -177,7 +183,7 @@ export default function autorouter(pi: ExtensionAPI): void {
 
   function nextRole(role: "boss" | "worker", failed: string, ctx: any): RoleModel | null {
     const reg = registry(ctx);
-    return nextInChain(rt.config[role].models, failed, {
+    return nextInChain(expandPiDefault(rt.config[role].models, rt.piDefaults), failed, {
       find: (provider, modelId) => reg?.find?.(provider, modelId),
       cooldowns: rt.cooldowns,
       now: now(),
@@ -192,9 +198,11 @@ export default function autorouter(pi: ExtensionAPI): void {
       config: rt.config,
       source: "user" as const,
       path: "",
+      piDefaults: null,
     }));
     rt.config = loaded.config;
     rt.configPath = loaded.path;
+    rt.piDefaults = loaded.piDefaults;
     rt.statusBar = rt.config.ux.statusBar;
     rt.log = rt.config.ux.log;
     rt.cooldowns = new Map();
@@ -533,13 +541,19 @@ export default function autorouter(pi: ExtensionAPI): void {
       return;
     }
     const reg = registry(ctx);
-    const models: RegistryModel[] = (() => {
+    const available: RegistryModel[] = (() => {
       try {
         return [...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])];
       } catch {
         return [];
       }
     })();
+    // The alias is not a catalog model, so it is offered explicitly — otherwise
+    // `pi/defaultModel` could be typed but never picked.
+    const models: RegistryModel[] = [
+      { provider: PI_DEFAULT.provider, id: PI_DEFAULT.model },
+      ...available,
+    ];
     const classifiers: ClassifierModel[] = await (async () => {
       try {
         if (typeof reg?.getAvailableOfType === "function") {
