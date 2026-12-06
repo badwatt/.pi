@@ -93,6 +93,20 @@ export function isContextOverflow(message: string | undefined | null): boolean {
 }
 
 /**
+ * The code worth failing over on for an automatic retry, or null.
+ *
+ * A context overflow is not a model fault: pi's own compact-and-retry keeps the
+ * model, so it must never bench anything. `unsupported_model` is left to the
+ * ordinary review path rather than being read as a rate/credit wall.
+ */
+export function retryFailoverCode(message: string | undefined | null): string | null {
+  if (isContextOverflow(message)) return null;
+  const code = detectFailoverError(message);
+  if (code === "402" || code === "429") return code;
+  return code !== null && /^5\d\d$/.test(code) ? code : null;
+}
+
+/**
  * Smallest output limit worth sending. Below this the cap is abandoned and
  * pi's own compaction is left to deal with the window: a trimmed-to-nothing
  * response is less useful than an honest "session too long".

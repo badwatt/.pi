@@ -25,6 +25,14 @@ prompt ──► classifier (decision model)
 - **Per-role accounting**: `/autorouter status` ends with one line — `boss 12.3k in/1.1k out · worker 40k in/2k out · switches 3 · decisions 2` — and `ux.log` prints it when a task ends. Only the roles that ran are listed; `switches` counts the times the model actually changed (every one of those lost the prompt cache) and `decisions` the classifier calls the router paid for.
 - **Failover**: a credit/rate error on the role model benches it for the billing horizon and continues the same task on the next model of that role's chain, once per run.
 
+## Routing
+
+The session runs on the virtual model **`autorouter/auto`**. Once per task the router selects it (`pi.setModel`); from then on pi asks `route()` which physical model should answer, and that is the only model choice inside a task. `route()` maps the phase to a role — `plan`/`review` go to the boss, `work` to the worker — a compaction summary (`reason: "direct"`) goes to the worker, and an automatic retry keeps the model it just used unless the failure was a credit or rate wall (402/429/5xx), in which case the next model of that role's chain takes over. A context overflow never switches and never benches: pi's own compact-and-retry keeps the model and its prompt cache.
+
+The phase travels as router state on the session branch, so it survives compaction and follows `/tree` navigation. The footer shows the routed model next to `auto`, and `/session` lists the cost per physical model. When the task ends, your own model and tools come back.
+
+If `autorouter/auto` is not selectable (a pi without virtual models), the router logs once and falls back to switching the physical model itself — the pre-migration behaviour.
+
 ## Configuration
 
 `~/.cache/.pi/autorouter/config.json` (or `<cwd>/.pi/autorouter.json`, which wins). `$XDG_CACHE_HOME` is honoured when set. The pre-change location `~/.pi/agent/autorouter.json` is still read as a fallback, and the next save writes the new path.
@@ -55,7 +63,7 @@ prompt ──► classifier (decision model)
 - `classifier.mode: "off"` plans every turn. `models: []` behaves the same way.
 - `routing.review` decides when a *clean* worker run is reviewed: `onComplex` (default `true`) asks the decision model about tasks that started on the boss; `simpleMinFiles` (default `0`, off) also asks about simple tasks that edited that many files or more. `confidence` (default `0.7`) is how sure a "no" must be before it is believed — below it the answer counts as doubtful and the review happens anyway. It has its own bar because the effort threshold (0.5) would accept a coin flip.
 - `routing.maxAskBoss` (default `2`) caps worker → boss questions per task; `0` disables `ask_boss` and the worker decides on its own.
-- `routing.outputMarginTokens` (default `65536`, `0` disables) is the headroom held under the model's window when the request's output limit is trimmed. Pi asks for `max_tokens = min(model maxTokens, window - its own input estimate)` and keeps nothing back for that estimate being low, so an expanded image is enough to make the provider reject the whole request with `context_length_exceeded`. Trimming never raises a limit, and it gives up — leaving pi's own compaction to act — when less than 1024 tokens would remain, because a response trimmed to nothing is worse than an honest "session too long".
+- `routing.outputMarginTokens` (default `65536`, `0` disables) is the headroom held under the routed model's window when the request's output limit is trimmed. Pi asks for `max_tokens = min(model maxTokens, window - its own input estimate)` and keeps nothing back for that estimate being low, so an expanded image is enough to make the provider reject the whole request with `context_length_exceeded`. Trimming never raises a limit, and it gives up — leaving pi's own compaction to act — when less than 1024 tokens would remain, because a response trimmed to nothing is worse than an honest "session too long".
 - **Commands alone are not a change.** The review is triggered by files edited through `edit`/`write`; a worker that only ran commands is reviewed only when the working tree actually changed (so `sed -i` counts, and a `git commit` does not). That is what stopped administrative tasks from being sent off for a code review.
 - The parked model used when a task is interrupted lives in `~/.cache/.pi/autorouter/state.json`; it is consumed (deleted) when the next session reads it.
 
@@ -98,9 +106,9 @@ Other subcommands:
 ## Notes
 
 - This is the only model router in the repo: it must not run alongside another one, because both drive the session model and the tool set.
-- Handoff is a real model switch inside the same run (`pi.setModel` + `pi.setActiveTools`), verified against pi 1.8. Each switch forfeits the prompt cache for that model, which is why `maxRounds` defaults to 2.
+- Handoff is not a model switch: the session runs on the virtual model `autorouter/auto`, and `route()` picks the physical model per request. See **Routing**.
 - `ask_boss` is a real boss turn with the whole session behind it, which is why `maxAskBoss` is small: the worker is told to use it for decisions, not for progress reports.
-- Code layout: `index.ts` wires the hooks (routing, review, handoff), `tools.ts` holds the four tools, `commands.ts` the `/autorouter` command and menu, `git.ts` the working-tree probing, `decision.ts` the one decision-model transport, `ledger.ts` the per-role accounting, `chains.ts` the pure chain/output-limit policy, and `phases.ts` the pure state machine.
+- Code layout: `index.ts` wires the hooks (routing, review, handoff), `tools.ts` holds the four tools, `commands.ts` the `/autorouter` command and menu, `git.ts` the working-tree probing, `decision.ts` the one decision-model transport, `ledger.ts` the per-role accounting, `router.ts` the pure virtual-model policy, `chains.ts` the pure chain/output-limit policy, and `phases.ts` the pure state machine.
 - A model entry is checked against the session catalog before it is saved (`/autorouter boss|worker` refuses an unknown one; the menu warns), and the session's tool set is recaptured at the start of every task, so a `/tools` change between tasks reaches the worker.
 - The phase instruction is appended to pi's own system prompt per request, so the boss and the worker never see each other's rules.
 

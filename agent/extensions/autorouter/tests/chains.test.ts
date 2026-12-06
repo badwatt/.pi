@@ -12,6 +12,7 @@ import {
   nextInChain,
   OUTPUT_FLOOR_TOKENS,
   resolveChain,
+  retryFailoverCode,
 } from "../src/chains.ts";
 
 const chain = [
@@ -59,6 +60,19 @@ test("failover signatures are read from provider text, not assumed", () => {
   assert.equal(detectFailoverError("Error: HTTP 503"), "503");
   assert.equal(detectFailoverError("connection reset by peer"), null);
   assert.equal(detectFailoverError(undefined), null);
+});
+
+test("a retry keeps its model on an overflow, but not on a rate or server wall", () => {
+  assert.equal(retryFailoverCode("429 rate_limit reached"), "429");
+  assert.equal(retryFailoverCode("insufficient balance"), "402");
+  assert.equal(retryFailoverCode("Error: HTTP 503"), "503");
+  assert.equal(retryFailoverCode("Error: HTTP 502"), "502");
+  // An overflow is not the model's fault: pi's compact-and-retry keeps it.
+  assert.equal(retryFailoverCode("context_length_exceeded"), null);
+  // An unsupported model is left to the review path, not read as a wall.
+  assert.equal(retryFailoverCode("unsupported model"), null);
+  assert.equal(retryFailoverCode("connection reset by peer"), null);
+  assert.equal(retryFailoverCode(undefined), null);
 });
 
 test("a context-length rejection is recognised and not mistaken for a rate limit", () => {

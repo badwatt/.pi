@@ -25,6 +25,7 @@ import {
   modelKey,
   nextInChain,
   OUTPUT_FLOOR_TOKENS,
+  retryFailoverCode,
   type Cooldowns,
 } from "./chains.js";
 import { emptyActivity, hasActivity, noteActivity, type WorkerActivity } from "./changes.js";
@@ -55,6 +56,7 @@ import { buildUserContext, isContinuation, mapUserNeed } from "./user-input.js";
 import { lastAssistantError, lastAssistantText } from "./transcript.js";
 import { statusLabel } from "./status.js";
 import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type Ledger, type LedgerRole } from "./ledger.js";
+import { rehydrate, roleForPhase, sameRouteState, toRouteState } from "./router.js";
 import { expandPiDefault, type PiDefaults } from "./pi-default.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RoleModel } from "./types.js";
 
@@ -96,6 +98,11 @@ interface Runtime {
   reviewedTree: string | null;
   /** What each role cost this task, and how many model switches it took. */
   ledger: Ledger;
+  /**
+   * The physical model route() last chose for this task, with its context
+   * window when the catalog declares one. Null until the task's first request.
+   */
+  routed: { provider: string; id: string; contextWindow?: number } | null;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -115,6 +122,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     treeBaseline: null,
     reviewedTree: null,
     ledger: emptyLedger(),
+    routed: null,
   };
 
   const log = (message: string): void => {
@@ -271,6 +279,170 @@ export default function autorouter(pi: ExtensionAPI): void {
       : [];
   }
 
+  // ── Virtual model ────────────────────────────────────────────
+  //
+  // The session runs on `autorouter/auto`, and pi asks route() who should
+  // actually answer each request. That is the only place a model is chosen
+  // inside a task now; before_agent_start selects the virtual model once.
+
+  const VIRTUAL_PROVIDER = "autorouter";
+  const VIRTUAL_ID = "auto";
+
+  /** pi's registry entry for the router's own virtual model, or null. */
+  function virtualModel(ctx: any): any | null {
+    try {
+      return registry(ctx)?.find?.(VIRTUAL_PROVIDER, VIRTUAL_ID) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A registry model in the plain shape the state machine stores. */
+  const registryRole = (model: any): RoleModel | null => {
+    const id = model?.id ?? model?.modelId;
+    return typeof model?.provider === "string" && typeof id === "string"
+      ? { provider: model.provider, modelId: id }
+      : null;
+  };
+
+  /** Put the session on the virtual model, so route() is consulted at all. */
+  async function ensureVirtual(ctx: any): Promise<boolean> {
+    const model = virtualModel(ctx);
+    if (!model) return false;
+    const currentId = ctx?.model?.id ?? ctx?.model?.modelId;
+    if (ctx?.model?.provider === VIRTUAL_PROVIDER && currentId === VIRTUAL_ID) return true;
+    const ok = await pi.setModel(model as never);
+    if (!ok) log("setModel refused for autorouter/auto");
+    return ok === true;
+  }
+
+  /** The context window of the model route() last chose, for the output cap. */
+  function routedContextWindow(ctx: any): number | undefined {
+    if (!rt.routed) return undefined;
+    if (typeof rt.routed.contextWindow === "number") return rt.routed.contextWindow;
+    const model = registry(ctx)?.find?.(rt.routed.provider, rt.routed.id);
+    return typeof (model as any)?.contextWindow === "number" ? (model as any).contextWindow : undefined;
+  }
+
+  /** Hand pi a physical model, remembering which one this task is on. */
+  function routeTo(ctx: any, ref: RoleModel, request: any, countSwitch = true): any {
+    const model = registry(ctx)?.find?.(ref.provider, ref.modelId);
+    if (!model) throw new Error(`autorouter: ${ref.provider}/${ref.modelId} is not in the catalog`);
+    rt.routed = {
+      provider: ref.provider,
+      id: ref.modelId,
+      contextWindow:
+        typeof (model as any).contextWindow === "number" ? (model as any).contextWindow : undefined,
+    };
+    if (countSwitch) {
+      const previous = request?.previous?.model;
+      if (previous && (previous.provider !== ref.provider || previous.id !== ref.modelId)) {
+        noteSwitch(rt.ledger);
+      }
+    }
+    const state = toRouteState(rt.state);
+    return sameRouteState(state, request?.state)
+      ? { model, thinkingLevel: request?.thinkingLevel }
+      : { model, thinkingLevel: request?.thinkingLevel, state };
+  }
+
+  /** A compact one-line tag of the live routing state, for the [autorouter] log. */
+  const stateTag = (): string => {
+    const on = (model: RoleModel | null): string => (model ? model.modelId : "-");
+    return `${rt.state.phase}:w=${on(rt.state.worker)}:b=${on(rt.state.boss)}:plan=${rt.state.plan ? "y" : "n"}`;
+  };
+
+  /**
+   * pi asks the virtual model who should answer, once per request.
+   *
+   * A `direct` request is not the task's — a compaction summary or another
+   * extension's call — so it goes to the worker (the cheap model to summarize
+   * on) and is not remembered. Everything else is routed from the phase the
+   * task is in; pi's automatic retry keeps its model unless the failure was a
+   * credit or rate wall.
+   */
+  async function routeRequest(request: any, ctx: any): Promise<any> {
+    const reason = request?.reason;
+
+    if (reason === "direct") {
+      const worker = resolveRole("worker", ctx) ?? registryRole(request?.previous?.model);
+      if (!worker) throw new Error("autorouter: no worker model for a direct request");
+      const model = registry(ctx)?.find?.(worker.provider, worker.modelId);
+      if (!model) throw new Error(`autorouter: ${worker.provider}/${worker.modelId} is not in the catalog`);
+      return { model, thinkingLevel: request?.thinkingLevel };
+    }
+
+    // A restart or a compaction: the branch remembers a task the live state lost.
+    if (rehydrate(rt.state, request?.state)) log("route: rehydrated the phase from the session branch");
+
+    const role = roleForPhase(rt.state.phase);
+
+    if (reason === "retry" && request?.failed) {
+      const failed = request.failed.model;
+      const code = retryFailoverCode(request.failed.message?.errorMessage);
+      if (code && failed) {
+        markFailed(rt.cooldowns, failed.provider, failed.id, now(), code);
+        log(`${role} ${failed.provider}/${failed.id} failed (${code}) on retry — cooling down`);
+        const replacement = nextRole(role, modelKey(failed.provider, failed.id), ctx);
+        if (replacement) {
+          if (role === "worker") rt.state.worker = replacement;
+          else rt.state.boss = replacement;
+          log(`route retry → ${role} ${replacement.provider}/${replacement.modelId}`);
+          return routeTo(ctx, replacement, request);
+        }
+      }
+      // No failover: keep the model pi just tried, so its own compact-and-retry
+      // after a context overflow keeps the same model and prompt cache.
+      const same = failed
+        ? { provider: failed.provider, modelId: failed.id }
+        : registryRole(request?.previous?.model);
+      if (same) {
+        log("route retry → same model");
+        return routeTo(ctx, same, request, false);
+      }
+    }
+
+    const chosen =
+      (role === "worker" ? rt.state.worker : rt.state.boss) ??
+      resolveRole(role, ctx) ??
+      registryRole(request?.previous?.model);
+    if (!chosen) throw new Error("autorouter: no physical model to route to");
+    log(
+      `route reason=${reason} phase=${rt.state.phase} state=${stateTag()}` +
+        ` saved=${request?.state?.phase ?? "-"} → ${role} ${chosen.provider}/${chosen.modelId}`,
+    );
+    return routeTo(ctx, chosen, request);
+  }
+
+  // Registered up front so pi can offer and select it from the first turn.
+  if (typeof (pi as any).registerVirtualModel === "function") {
+    (pi as any).registerVirtualModel({
+      provider: VIRTUAL_PROVIDER,
+      id: VIRTUAL_ID,
+      name: "autorouter (auto)",
+      thinkingLevels: ["low", "medium", "high"],
+      route: routeRequest,
+    });
+  } else {
+    console.warn("[autorouter] this pi has no virtual models — falling back to physical switches");
+  }
+
+  /**
+   * Bring the session onto a role's tools. While the virtual model is in play
+   * the model itself is chosen later, by route(); without it (an older pi) the
+   * physical model is switched the old way.
+   */
+  async function applyRole(role: RoleModel | null, ctx: any, tools: string[]): Promise<boolean> {
+    if (!virtualModel(ctx)) return switchRole(role, ctx, tools);
+    if (role && !registry(ctx)?.find?.(role.provider, role.modelId)) {
+      log(`model not found: ${role.provider}/${role.modelId}`);
+      return false;
+    }
+    if (!(await ensureVirtual(ctx))) return false;
+    applyTools(tools);
+    return true;
+  }
+
   // ── Session lifecycle ─────────────────────────────────────────
 
   pi.on("session_start", guarded("session_start", async (_event, ctx) => {
@@ -308,7 +480,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     if (rt.state.phase !== "idle") {
       const role = rt.state.phase === "work" ? rt.state.worker : rt.state.boss;
       const tools = rt.state.phase === "work" ? workerToolSet() : bossToolSet();
-      await switchRole(role, ctx, tools);
+      await applyRole(role, ctx, tools);
       updateStatus(ctx);
       return;
     }
@@ -327,7 +499,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     if (pending !== null) {
       if (isContinuation(event.prompt)) {
         const worker = resolveRole("worker", ctx);
-        if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
+        if (worker && (await applyRole(worker, ctx, workerToolSet()))) {
           rt.state.plan = pending;
           rt.state.askedBoss = 0;
           startWork(rt.state, worker);
@@ -352,6 +524,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.activity = emptyActivity();
     rt.reviewedTree = null;
     rt.ledger = emptyLedger();
+    rt.routed = null;
     // Started here, NOT awaited: this must capture the tree before the worker
     // touches it, and it must not add latency to the turn. Scoped to nothing
     // yet (the ledger is empty), so it is the whole working tree — which is what
@@ -381,17 +554,17 @@ export default function autorouter(pi: ExtensionAPI): void {
     log(`effort=${verdict.effort} via=${verdict.via} conf=${verdict.confidence ?? "?"} → ${startPhase}`);
 
     if (startPhase === "work") {
-      if (!(await switchRole(worker, ctx, workerToolSet()))) return;
+      if (!(await applyRole(worker, ctx, workerToolSet()))) return;
       startWork(rt.state, worker);
     } else {
       const boss = resolveRole("boss", ctx);
       if (!boss) {
         // No boss configured: the worker still gets the task, it just runs it
         // directly. Better than idling on the user's own model.
-        if (!(await switchRole(worker, ctx, workerToolSet()))) return;
+        if (!(await applyRole(worker, ctx, workerToolSet()))) return;
         startWork(rt.state, worker);
       } else {
-        if (!(await switchRole(boss, ctx, bossToolSet()))) return;
+        if (!(await applyRole(boss, ctx, bossToolSet()))) return;
         startPlan(rt.state, boss);
       }
     }
@@ -433,7 +606,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     // overruns it. `undefined` back means nothing changed.
     const usage = ctx?.getContextUsage?.();
     const capped = capOutputTokens(rewritten, {
-      contextWindow: typeof ctx?.model?.contextWindow === "number" ? ctx.model.contextWindow : undefined,
+      contextWindow: routedContextWindow(ctx),
       estimatedInput: typeof usage?.tokens === "number" ? usage.tokens : undefined,
       margin: rt.config.routing.outputMarginTokens,
       floor: OUTPUT_FLOOR_TOKENS,
@@ -489,7 +662,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     log,
     updateStatus,
     resolveRole,
-    switchRole,
+    switchRole: applyRole,
     bossToolSet,
     workerToolSet,
   });
@@ -527,7 +700,7 @@ export default function autorouter(pi: ExtensionAPI): void {
         if (replacement && !rt.retryQueued) {
           rt.retryQueued = true;
           const tools = role === "worker" ? workerToolSet() : bossToolSet();
-          if (await switchRole(replacement, ctx, tools)) {
+          if (await applyRole(replacement, ctx, tools)) {
             if (role === "worker") rt.state.worker = replacement;
             else rt.state.boss = replacement;
             updateStatus(ctx);
@@ -554,7 +727,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     if (rt.state.phase === "work" && needsReview(rt.state)) {
       const boss = resolveRole("boss", ctx, rt.state.boss ? modelKey(rt.state.boss.provider, rt.state.boss.modelId) : undefined)
         ?? resolveRole("boss", ctx);
-      if (boss && (await switchRole(boss, ctx, bossToolSet()))) {
+      if (boss && (await applyRole(boss, ctx, bossToolSet()))) {
         const error = rt.state.lastError ?? "tool error";
         if (startReview(rt.state, boss)) {
           updateStatus(ctx);
@@ -634,7 +807,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       // that only wrote text would otherwise leave it with an unanswered
       // question.
       const worker = resolveRole("worker", ctx);
-      if (worker && (await switchRole(worker, ctx, workerToolSet()))) {
+      if (worker && (await applyRole(worker, ctx, workerToolSet()))) {
         rt.autoHandoffDone = true;
         handoffToWork(rt.state, worker, text);
         updateStatus(ctx);
@@ -716,7 +889,7 @@ export default function autorouter(pi: ExtensionAPI): void {
         }
         if (wanted) {
           const boss = resolveRole("boss", ctx);
-          if (boss && (await switchRole(boss, ctx, bossToolSet())) && startChangeReview(rt.state, boss, changeSummary)) {
+          if (boss && (await applyRole(boss, ctx, bossToolSet())) && startChangeReview(rt.state, boss, changeSummary)) {
             // Remember WHICH tree was reviewed, so an unchanged diff is never
             // sent to the boss a second time.
             rt.reviewedTree = currentTree;
