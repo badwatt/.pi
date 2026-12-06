@@ -33,19 +33,46 @@ export const REVIEW_CRITERIA = {
 } as const;
 
 export interface ReviewContextLike {
-  state: { task: string; plan: string; changes: string };
+  state: { task: string; plan: string; changes: string; steps?: string };
   questions: {
     review: { type: "bool"; instructions: string; criteria: { true: string; false: string } };
   };
 }
 
+/** One plan step as the review shows it. */
+export interface ReviewStep {
+  n: number;
+  text: string;
+  done: boolean;
+}
+
+/**
+ * The plan the worker was given, marked with what it says it finished. The boss
+ * then judges the gap instead of re-reading the transcript for it. Empty string
+ * when there are no steps — a free-text task has nothing to show.
+ */
+export function renderPlanSteps(steps: readonly ReviewStep[] | undefined): string {
+  if (!steps?.length) return "";
+  return (
+    "Plan steps: " +
+    steps.map((step) => `[${step.done ? "DONE" : " "}] ${step.n}. ${step.text}`).join(" ")
+  );
+}
+
 /** Build the one question, with the changes in the state so it is judged, not guessed. */
-export function buildReviewContext(task: string, plan: string, changes: string): ReviewContextLike {
+export function buildReviewContext(
+  task: string,
+  plan: string,
+  changes: string,
+  steps?: readonly ReviewStep[],
+): ReviewContextLike {
+  const rendered = renderPlanSteps(steps);
   return {
     state: {
       task: task.slice(0, 8_000),
       plan: plan.slice(0, 8_000),
       changes: changes.slice(0, 12_000),
+      ...(rendered ? { steps: rendered } : {}),
     },
     questions: {
       review: { type: "bool", instructions: REVIEW_INSTRUCTIONS, criteria: { ...REVIEW_CRITERIA } },
@@ -100,6 +127,24 @@ export function reviewPolicy(input: PolicyInput): ReviewDecision {
 export interface ReviewVerdict {
   review: boolean;
   confidence?: number;
+}
+
+/**
+ * The plan is a contract the worker can be held to: a worker that took part in
+ * the step protocol and left steps unmarked is reviewed without asking anyone.
+ *
+ * A worker that marked nothing at all proves nothing — it may simply have
+ * ignored the rules — so the ordinary policy stands there: a model that does
+ * not follow the protocol must not make every task pay for a review.
+ */
+export function stepOverride(
+  policy: ReviewDecision,
+  progress: { done: number; total: number },
+  anyMarked: boolean,
+): ReviewDecision {
+  if (!anyMarked) return policy;
+  if (progress.total > 0 && progress.done < progress.total) return "review-now";
+  return policy;
 }
 
 /**

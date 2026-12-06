@@ -19,8 +19,12 @@ export function statusLabel(state: AutoState, enabled: boolean): string | undefi
       return `[🧠 plan · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
     case "review":
       return `[🧐 review ${state.rounds}/${state.maxRounds} · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
-    case "work":
-      return `[🦾 work · ${state.worker ? SHORT(state.worker.modelId) : "?"}]`;
+    case "work": {
+      const total = state.steps.length;
+      // Only when the task has steps: a direct task has nothing to count.
+      const steps = total > 0 ? ` · ${state.doneSteps.length}/${total}` : "";
+      return `[🦾 work · ${state.worker ? SHORT(state.worker.modelId) : "?"}${steps}]`;
+    }
   }
 }
 

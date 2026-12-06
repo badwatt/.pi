@@ -8,12 +8,16 @@ import {
   markAnswered,
   needsReview,
   phaseForEffort,
+  parseSteps,
+  recordDoneSteps,
   recordTask,
   recordToolResult,
   startBossQuestion,
   startPlan,
   startReview,
   startWork,
+  stepsProgress,
+  unfinishedSteps,
 } from "../src/phases.ts";
 
 const boss = { provider: "p", modelId: "boss" };
@@ -178,4 +182,99 @@ test("a question does not linger into the next review", () => {
   assert.equal(startReview(s, boss), true);
   assert.equal(s.reviewReason, "failure");
   assert.equal(s.bossQuestion, null);
+});
+
+test("a numbered plan is parsed, headers and markdown and all", () => {
+  const steps = parseSteps("Plan:\n1. **Read** the `config`\n2) Edit it\n3. Run the tests");
+  assert.deepEqual(steps, [
+    { n: 1, text: "Read the config" },
+    { n: 2, text: "Edit it" },
+    { n: 3, text: "Run the tests" },
+  ]);
+});
+
+test("a repeated number keeps the last text, and the result is sorted", () => {
+  assert.deepEqual(parseSteps("2. second\n1. first\n2. second, better"), [
+    { n: 1, text: "first" },
+    { n: 2, text: "second, better" },
+  ]);
+});
+
+test("a free-text task has no steps at all", () => {
+  assert.deepEqual(parseSteps("just do the thing"), []);
+  assert.deepEqual(parseSteps(""), []);
+  assert.deepEqual(parseSteps(null), []);
+  assert.deepEqual(parseSteps(undefined), []);
+  // A date or a decimal is not a step.
+  assert.deepEqual(parseSteps("in 2026 we ship it"), []);
+});
+
+test("done markers are read in the tolerated spellings, once each", () => {
+  const s = createState(2);
+  startPlan(s, boss);
+  handoffToWork(s, worker, "1. a\n2. b\n3. c");
+  assert.equal(s.steps.length, 3);
+  assert.deepEqual(recordDoneSteps(s, "[DONE:1]"), [1]);
+  assert.deepEqual(recordDoneSteps(s, "[done 2] again [DONE:1]"), [2]);
+  assert.deepEqual(s.doneSteps, [1, 2]);
+  // A number the plan does not have cannot invent a step.
+  assert.deepEqual(recordDoneSteps(s, "[DONE:9]"), []);
+  assert.deepEqual(s.doneSteps, [1, 2]);
+});
+
+test("markers are only read when there is a plan, and text may be empty", () => {
+  const s = createState(2);
+  startWork(s, worker);
+  // A direct task has no plan, so the worker was never told to mark anything.
+  assert.deepEqual(recordDoneSteps(s, "[DONE:1]"), []);
+  startPlan(s, boss);
+  handoffToWork(s, worker, "1. a");
+  assert.deepEqual(recordDoneSteps(s, null), []);
+});
+
+test("progress and the unfinished steps follow the markers", () => {
+  const s = createState(2);
+  startPlan(s, boss);
+  handoffToWork(s, worker, "1. a\n2. b\n3. c");
+  assert.deepEqual(stepsProgress(s), { done: 0, total: 3 });
+  assert.deepEqual(unfinishedSteps(s).map((step) => step.n), [1, 2, 3]);
+  recordDoneSteps(s, "[DONE:2]");
+  assert.deepEqual(stepsProgress(s), { done: 1, total: 3 });
+  assert.deepEqual(unfinishedSteps(s).map((step) => step.n), [1, 3]);
+});
+
+test("starting the worker on a plan parses it and resets the marks", () => {
+  const s = createState(2);
+  startPlan(s, boss);
+  handoffToWork(s, worker, "1. a\n2. b");
+  recordDoneSteps(s, "[DONE:1]");
+  assert.deepEqual(s.doneSteps, [1]);
+  // The boss re-delegates after a failure: the marks belong to the run that
+  // reported them, not to the plan.
+  recordToolResult(s, true, "boom");
+  assert.equal(startReview(s, boss), true);
+  handoffToWork(s, worker, "1. a\n2. b");
+  assert.deepEqual(s.steps.map((step) => step.n), [1, 2]);
+  assert.deepEqual(s.doneSteps, []);
+});
+
+test("a new task carries neither the previous plan nor its steps", () => {
+  const s = createState(2);
+  startPlan(s, boss);
+  handoffToWork(s, worker, "1. a\n2. b");
+  recordDoneSteps(s, "[DONE:1]");
+  recordTask(s, "a brand new request");
+  assert.equal(s.plan, null);
+  assert.deepEqual(s.steps, []);
+  assert.deepEqual(s.doneSteps, []);
+});
+
+test("planning again clears any steps from before", () => {
+  const s = createState(2);
+  startPlan(s, boss);
+  handoffToWork(s, worker, "1. a");
+  assert.equal(s.steps.length, 1);
+  startPlan(s, boss);
+  assert.equal(s.plan, null);
+  assert.deepEqual(s.steps, []);
 });

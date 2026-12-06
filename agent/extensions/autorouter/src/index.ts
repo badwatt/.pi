@@ -32,7 +32,7 @@ import { emptyActivity, hasActivity, noteActivity, type WorkerActivity } from ".
 import { collectChanges, fingerprintTree } from "./git.js";
 import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
-import { buildReviewContext, mapReview, reviewPolicy } from "./review.js";
+import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
 import { buildEffortContext, mapEffort, resolveClassifiers } from "./classifier.js";
 import { askDecision, type DecisionCooldowns } from "./decision.js";
 import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
@@ -44,11 +44,13 @@ import {
   needsReview,
   phaseForEffort,
   recordTask,
+  recordDoneSteps,
   recordToolResult,
   startChangeReview,
   startPlan,
   startReview,
   startWork,
+  stepsProgress,
   type AutoState,
 } from "./phases.js";
 import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
@@ -645,12 +647,37 @@ export default function autorouter(pi: ExtensionAPI): void {
   const currentRole = (): LedgerRole =>
     rt.state.phase === "work" ? "worker" : rt.state.phase === "idle" ? "other" : "boss";
 
-  // Every completed assistant response is billed to the role that was driving it.
-  pi.on("message_end", guarded("message_end", (event: any) => {
+  /** Every text block of an assistant message, thinking included. */
+  const messageText = (message: any): string => {
+    const content = message?.content;
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content
+      .map((block: any) =>
+        typeof block?.text === "string"
+          ? block.text
+          : typeof block?.thinking === "string"
+            ? block.thinking
+            : "",
+      )
+      .join("\n");
+  };
+
+  // Every completed assistant response is billed to the role that was driving
+  // it, and a worker's `[DONE:n]` markers are read from it. Thinking blocks
+  // count: a reasoning model puts the markers there, not in the visible text.
+  pi.on("message_end", guarded("message_end", (event: any, ctx: any) => {
     if (!rt.config.enabled) return;
     const message = event?.message;
     if (message?.role !== "assistant") return;
     recordUsage(rt.ledger, currentRole(), message.usage);
+    if (rt.state.phase !== "work" || rt.state.steps.length === 0) return;
+    const marked = recordDoneSteps(rt.state, messageText(message));
+    for (const n of marked) {
+      const { done, total } = stepsProgress(rt.state);
+      log(`plan step ${n} done (${done}/${total})`);
+    }
+    if (marked.length > 0) updateStatus(ctx);
   }));
 
   // ── Tools ─────────────────────────────────────────────────────
@@ -849,7 +876,8 @@ export default function autorouter(pi: ExtensionAPI): void {
       const baseline = (await rt.treeBaseline) ?? null;
       // Only meaningful when we could read the tree at all.
       const treeChanged = currentTree !== null && baseline !== null && currentTree !== baseline;
-      const decision = reviewPolicy({
+      const alreadyReviewed = rt.reviewedTree !== null && rt.reviewedTree === currentTree;
+      const rawDecision = reviewPolicy({
         edited: rt.activity.files.length > 0,
         commandsOnly: rt.activity.files.length === 0 && hasActivity(rt.activity),
         treeChanged,
@@ -857,8 +885,24 @@ export default function autorouter(pi: ExtensionAPI): void {
         filesTouched: rt.activity.files.length,
         simpleMinFiles: rt.config.routing.review?.simpleMinFiles ?? 0,
         onComplex: rt.config.routing.review?.onComplex ?? true,
-        alreadyReviewed: rt.reviewedTree !== null && rt.reviewedTree === currentTree,
+        alreadyReviewed,
       });
+      // A worker that took part in the step protocol and left steps unmarked is
+      // reviewed without asking. A diff already reviewed is not re-reviewed,
+      // steps or not.
+      const progress = stepsProgress(rt.state);
+      const overridden = alreadyReviewed
+        ? rawDecision
+        : stepOverride(rawDecision, progress, rt.state.doneSteps.length > 0);
+      const decision = overridden === "review-now" ? "review-now" : rawDecision;
+      const stepped = decision === "review-now" && rawDecision !== "review-now";
+      // What the boss is told about the plan: the steps, with what the worker
+      // says it finished, so it judges the gap instead of the whole transcript.
+      const reviewSteps: ReviewStep[] = rt.state.steps.map((step) => ({
+        n: step.n,
+        text: step.text,
+        done: rt.state.doneSteps.includes(step.n),
+      }));
       if (decision !== "skip") {
         const { summary: changeSummary, changed } = await collectChanges(cwd, rt.activity);
         // Commands alone with nothing in git: a commit moved HEAD, no byte on disk
@@ -872,7 +916,7 @@ export default function autorouter(pi: ExtensionAPI): void {
             const verdict = await askDecision(
               registry(ctx),
               classifyEndpoints(ctx),
-              buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary),
+              buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary, reviewSteps),
               { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
               (raw) => mapReview(raw, rt.config.routing.review?.confidence ?? 0.7),
             );
@@ -883,6 +927,8 @@ export default function autorouter(pi: ExtensionAPI): void {
               `change review: ${verdict === null ? "no verdict → reviewing" : verdict.review ? "yes" : "no"}` +
                 (verdict?.confidence !== undefined ? ` (conf=${verdict.confidence.toFixed(2)})` : ""),
             );
+          } else if (stepped) {
+            log(`worker left ${progress.total - progress.done}/${progress.total} plan steps unmarked — reviewing`);
           } else {
             log("worker changed nothing — reviewing");
           }

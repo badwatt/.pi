@@ -12,6 +12,12 @@ import type { Effort, Phase, RoleModel } from "./types.js";
 /** Why the boss is reviewing: a failed worker run, or the changes it made. */
 export type ReviewReason = "failure" | "changes" | "question";
 
+/** One numbered step of a plan or a delegated task. */
+export interface Step {
+  n: number;
+  text: string;
+}
+
 export interface AutoState {
   phase: Phase;
   /** The model the session was on before autorouter touched it. */
@@ -55,6 +61,14 @@ export interface AutoState {
   changeSummary: string | null;
   /** The worker's question handed to a `question` boss turn, when one was taken. */
   bossQuestion: string | null;
+  /**
+   * The numbered steps of the plan (or the delegated task). Empty for a task
+   * with no numbering — then there is nothing to track and nobody was told to
+   * mark anything.
+   */
+  steps: Step[];
+  /** Step numbers the worker reported done this task, in the order reported. */
+  doneSteps: number[];
 }
 
 export const createState = (
@@ -80,13 +94,87 @@ export const createState = (
   reviewReason: null,
   changeSummary: null,
   bossQuestion: null,
+  steps: [],
+  doneSteps: [],
 });
+
+/** Strip the markdown a plan usually carries, so a step reads as a sentence. */
+const cleanStepText = (text: string): string =>
+  text
+    .replace(/\*{1,2}([^*]+)\*{1,2}/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** A numbered line: "1. …" or "2) …", with any indentation. */
+const STEP_LINE = /^\s*(\d{1,3})[.)]\s+(.+?)\s*$/;
+
+/**
+ * The numbered steps of a plan or a delegated task.
+ *
+ * A "Plan:" header is tolerated but not required: the numbering is the signal.
+ * A repeated number keeps the last text, and the result is sorted. Empty when
+ * the text has no numbering at all — a free-text task has no steps to track.
+ */
+export function parseSteps(text: string | null | undefined): Step[] {
+  if (!text) return [];
+  const byNumber = new Map<number, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const match = STEP_LINE.exec(line);
+    if (!match) continue;
+    const cleaned = cleanStepText(match[2]!);
+    if (cleaned) byNumber.set(Number(match[1]), cleaned);
+  }
+  return [...byNumber.entries()]
+    .map(([n, text]) => ({ n, text }))
+    .sort((a, b) => a.n - b.n);
+}
+
+/** `[DONE:1]`, `[done:2]`, `[DONE 3]` — how a worker reports a finished step. */
+const DONE_MARKER = /\[done[:\s]+\s*(\d{1,3})\s*\]/gi;
+
+/**
+ * Mark the steps a worker says it finished. Only numbers the plan actually has
+ * count, so a stray marker cannot invent step seven, and already-marked numbers
+ * are not returned twice. Returns the newly marked numbers.
+ */
+export function recordDoneSteps(s: AutoState, text: string | null | undefined): number[] {
+  if (!text || s.steps.length === 0) return [];
+  const known = new Set(s.steps.map((step) => step.n));
+  const done = new Set(s.doneSteps);
+  const marked: number[] = [];
+  for (const match of text.matchAll(DONE_MARKER)) {
+    const n = Number(match[1]);
+    if (!known.has(n) || done.has(n)) continue;
+    done.add(n);
+    marked.push(n);
+  }
+  if (marked.length > 0) s.doneSteps = [...s.doneSteps, ...marked];
+  return marked;
+}
+
+/** How much of the plan the worker says it finished. */
+export const stepsProgress = (s: AutoState): { done: number; total: number } => ({
+  done: s.doneSteps.length,
+  total: s.steps.length,
+});
+
+/** The steps the plan has and the worker has not marked. */
+export const unfinishedSteps = (s: AutoState): Step[] =>
+  s.steps.filter((step) => !s.doneSteps.includes(step.n));
+
+/** Attach a plan — or none — and parse its steps in the same move. */
+const setPlan = (s: AutoState, plan: string | null): void => {
+  s.plan = plan;
+  s.steps = parseSteps(plan);
+  s.doneSteps = [];
+};
 
 /** The boss plans first: the classifier asked for it, or it was unsure. */
 export const startPlan = (s: AutoState, boss: RoleModel): void => {
   s.phase = "plan";
   s.boss = boss;
-  s.plan = null;
+  setPlan(s, null);
   s.pendingTask = null;
   s.answered = false;
   s.askedUser = false;
@@ -99,6 +187,9 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
 export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.phase = "work";
   s.worker = worker;
+  // The plan may have just been attached (a handoff): parse its steps here, at
+  // the one place the worker starts, so the two paths cannot drift.
+  setPlan(s, s.plan);
   s.pendingTask = null;
   s.bossQuestion = null;
   s.failedInWork = false;
@@ -112,8 +203,10 @@ export const startWork = (s: AutoState, worker: RoleModel): void => {
 /** Remember the user's request, for the review prompt later in the task. */
 export const recordTask = (s: AutoState, task: string): void => {
   s.task = task.trim() || null;
-  // A new task gets a fresh question budget.
+  // A new task gets a fresh question budget and no plan: leaving the previous
+  // task's plan behind would show its steps to this task's review.
   s.askedBoss = 0;
+  setPlan(s, null);
 };
 
 /**
@@ -122,7 +215,7 @@ export const recordTask = (s: AutoState, task: string): void => {
  */
 export const handoffToWork = (s: AutoState, worker: RoleModel, task?: string): boolean => {
   if (s.phase !== "plan" && s.phase !== "review") return false;
-  if (task !== undefined) s.plan = task;
+  if (task !== undefined) setPlan(s, task);
   startWork(s, worker);
   return true;
 };

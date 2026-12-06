@@ -8,6 +8,7 @@
 
 import type { AutoState } from "./phases.js";
 import { isBossPhase } from "./phases.js";
+import { renderPlanSteps } from "./review.js";
 
 export const HANDOFF_TOOL = "delegate_to_worker";
 export const ANSWER_TOOL = "answer_here";
@@ -35,6 +36,10 @@ tools, called on its own:
 Answering in plain text without calling any tool is a failure: the run cannot tell whether you
 finished, forgot, or are waiting for the user. Decide, then call the tool.
 
+When you delegate, write the worker's task as a numbered list — one line per step, in the order
+they must be done — and keep that numbering in the task you pass to ${HANDOFF_TOOL}. The worker
+reports each finished step by number, and the router uses it to scope the review.
+
 Do not narrate the plan to the user before delegating: the worker's result is what they see.`;
 
 const WORKER_RULES = (state: AutoState): string => `## Role: WORKER
@@ -46,6 +51,11 @@ ${state.maxAskBoss > 0
 If a decision changes the work and the task does not settle it — an ambiguity, a risky choice —
 call \`${ASK_BOSS_TOOL}\` instead of guessing. It is bounded, so use it for decisions, not for
 progress reports.
+`
+  : ""}${state.steps.length > 0
+  ? `
+This task is a numbered plan. When you finish step n, put \`[DONE:n]\` in your response — one
+marker per step as you complete it, so the review sees which steps are still open.
 `
   : ""}
 If the task is impossible or blocked, say exactly what blocks it instead of a partial guess.`;
@@ -84,11 +94,22 @@ What the worker changed:
 \`\`\`
 ${(state.changeSummary ?? "(no summary was collected)").slice(0, 8000)}
 \`\`\`
-
+${planAndProgress(state)}
 Judge the work against the request. Then call **exactly one** tool: \`${HANDOFF_TOOL}\` with a
 corrected task if something is wrong or missing (say what, where, and the acceptance check to
 re-run), \`${ASK_TOOL}\` if only the user can settle something, or \`${ANSWER_TOOL}\` if the work is
 acceptable. Do not edit anything yourself — you cannot. Round ${state.rounds} of ${state.maxRounds}.`;
+
+/**
+ * The plan with what the worker says it finished, for the boss's review prompt.
+ * Empty when the task had no numbering, so nothing is added.
+ */
+const planAndProgress = (state: AutoState): string => {
+  const line = renderPlanSteps(
+    state.steps.map((step) => ({ n: step.n, text: step.text, done: state.doneSteps.includes(step.n) })),
+  );
+  return line ? `\n${line}\nJudge the steps it left open; do not re-do the ones it finished.\n` : "";
+};
 
 /**
  * The boss answering a worker's mid-task question.

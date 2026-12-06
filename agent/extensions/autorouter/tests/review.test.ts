@@ -4,7 +4,9 @@ import { gitShowsChange } from "../src/changes.ts";
 import {
   buildReviewContext,
   mapReview,
+  renderPlanSteps,
   reviewPolicy,
+  stepOverride,
 } from "../src/review.ts";
 
 const policy = (over: Partial<Parameters<typeof reviewPolicy>[0]> = {}) =>
@@ -19,6 +21,49 @@ const policy = (over: Partial<Parameters<typeof reviewPolicy>[0]> = {}) =>
     alreadyReviewed: false,
     ...over,
   });
+
+test("the review line shows the plan with what the worker says it finished", () => {
+  assert.equal(
+    renderPlanSteps([
+      { n: 1, text: "read the module", done: true },
+      { n: 2, text: "edit it", done: true },
+      { n: 3, text: "run the tests", done: false },
+    ]),
+    "Plan steps: [DONE] 1. read the module [DONE] 2. edit it [ ] 3. run the tests",
+  );
+});
+
+test("no steps means no plan line at all", () => {
+  assert.equal(renderPlanSteps([]), "");
+  assert.equal(renderPlanSteps(undefined), "");
+});
+
+test("the review context carries the plan line only when there are steps", () => {
+  const without = buildReviewContext("task", "plan", "changes");
+  assert.equal("steps" in without.state, false);
+  const withSteps = buildReviewContext("task", "plan", "changes", [
+    { n: 1, text: "a", done: false },
+  ]);
+  assert.equal(withSteps.state.steps, "Plan steps: [ ] 1. a");
+  // The rest of the context is unchanged.
+  assert.equal(withSteps.state.task, "task");
+  assert.equal(withSteps.state.changes, "changes");
+});
+
+test("an unfinished plan forces a review, a finished one leaves the policy alone", () => {
+  assert.equal(stepOverride("skip", { done: 1, total: 3 }, true), "review-now");
+  assert.equal(stepOverride("ask-model", { done: 2, total: 3 }, true), "review-now");
+  // Every step marked: the ordinary policy decides.
+  assert.equal(stepOverride("ask-model", { done: 3, total: 3 }, true), "ask-model");
+  assert.equal(stepOverride("skip", { done: 3, total: 3 }, true), "skip");
+});
+
+test("a worker that ignored the protocol proves nothing, so the policy stands", () => {
+  assert.equal(stepOverride("skip", { done: 0, total: 3 }, false), "skip");
+  assert.equal(stepOverride("ask-model", { done: 0, total: 3 }, false), "ask-model");
+  // No plan at all: nothing to be held to.
+  assert.equal(stepOverride("skip", { done: 0, total: 0 }, true), "skip");
+});
 
 test("a worker that touched nothing at all is reviewed without asking anyone", () => {
   // No model can be consulted about work that does not exist.
