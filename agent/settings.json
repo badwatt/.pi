@@ -1,7 +1,7 @@
 {
   "lastChangelogVersion": "1.8.0",
-  "defaultProvider": "ollama-cloud",
-  "defaultModel": "deepseek-v4.1-flash:1017",
+  "defaultProvider": "openai-codex",
+  "defaultModel": "gpt-6-luna",
   "theme": "catppuccin-mocha",
   "npmCommand": [
     "pnpm"
@@ -16,7 +16,6 @@
   },
   "packages": [
     "npm:@narumitw/pi-goal",
-    "npm:@narumitw/pi-usage",
     "npm:@pi-archimedes/sudo",
     "npm:pi-lean-ctx",
     "npm:pi-ollama-cloud"
@@ -40,10 +39,5 @@
     "minimax/*",
     "openai-codex/*",
     "opencode-go/*"
-  ],
-  "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-ollama-cloud\",\"scope\":\"user\"}": "0.13.1",
-    "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.55.12",
-    "{\"source\":\"npm:@narumitw/pi-usage\",\"scope\":\"user\"}": "0.70.5"
-  }
+  ]
 }
