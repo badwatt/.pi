@@ -10,9 +10,11 @@
  * On failure the worker hands back to the boss for one review, and a clean run's
  * changes can be reviewed too; the worker can also ask the boss itself through
  * `ask_boss`. When the task ends, the user's own model and tool set are restored.
+ *
+ * This file is wiring only: the tools live in `tools.ts`, the command and menu
+ * in `commands.ts`, the working-tree probing in `git.ts`.
  */
 
-import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   detectFailoverError,
@@ -23,19 +25,14 @@ import {
   nextInChain,
   type Cooldowns,
 } from "./chains.js";
-import {
-  emptyActivity,
-  gitShowsChange,
-  hasActivity,
-  noteActivity,
-  renderChangeSummary,
-  treeFingerprint,
-  type WorkerActivity,
-} from "./changes.js";
+import { emptyActivity, hasActivity, noteActivity, type WorkerActivity } from "./changes.js";
+import { collectChanges, fingerprintTree } from "./git.js";
+import { registerTools } from "./tools.js";
+import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy } from "./review.js";
 import { buildEffortContext, mapEffort, resolveClassifiers } from "./classifier.js";
 import { askDecision, type DecisionCooldowns } from "./decision.js";
-import { loadConfig, saveConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
+import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
   awaitUser,
   createState,
@@ -49,24 +46,19 @@ import {
   startPlan,
   startReview,
   startWork,
-  markAnswered,
-  markAskedUser,
-  startBossQuestion,
   type AutoState,
 } from "./phases.js";
-import { HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL, ASK_BOSS_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
 import { buildUserContext, isContinuation, mapUserNeed } from "./user-input.js";
 import { lastAssistantError, lastAssistantText } from "./transcript.js";
-import { describeState, statusLabel } from "./status.js";
-import { createConfigMenu } from "./tui/menu.js";
-import { sharedModels } from "./validate.js";
-import { expandPiDefault, PI_DEFAULT, type PiDefaults } from "./pi-default.js";
-import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel, RoleModel } from "./types.js";
+import { statusLabel } from "./status.js";
+import { expandPiDefault, type PiDefaults } from "./pi-default.js";
+import type { AutoConfig, ClassifierModel, ModelRegistryLike, RoleModel } from "./types.js";
 
 /** Tools a boss phase must never have: the worker's write path. */
 const BOSS_BLOCKED = new Set(["edit", "write", "bash"]);
 
-/** Tools only a boss phase declares; they must never leak into the baseline. */
+/** Tools only autorouter gives out; they must never leak into the baseline. */
 const BOSS_ONLY_TOOLS = new Set(["delegate_to_worker", "answer_here", "ask_user"]);
 
 /** Inspector tools the boss is allowed, when the session knows them. */
@@ -160,6 +152,13 @@ export default function autorouter(pi: ExtensionAPI): void {
   const workerToolSet = (): string[] =>
     rt.state.maxAskBoss > 0 ? [...rt.baselineTools, ASK_BOSS_TOOL] : [...rt.baselineTools];
 
+  /** The session's own tools, recaptured at each new task. */
+  function captureBaselineTools(): void {
+    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter(
+      (name) => !BOSS_ONLY_TOOLS.has(name) && name !== ASK_BOSS_TOOL,
+    );
+  }
+
   function applyTools(names: string[]): void {
     const current = pi.getActiveTools?.() ?? [];
     if (current.join(",") === names.join(",")) return;
@@ -219,11 +218,12 @@ export default function autorouter(pi: ExtensionAPI): void {
    * The boss ended its turn waiting for an answer. Closing the task here
    * (finishTask) threw its plan away and made the next message start a fresh
    * task that looped the same way. Keep it open: `pendingTask` lets the next
-   * reply resume it. Only the session model returns to the user's own, so they
-   * read and answer with the model they chose.
+   * reply resume it. The user's model and tools come back so they read and
+   * answer with what they chose.
    */
   async function parkForUser(ctx: any, task: string): Promise<void> {
     awaitUser(rt.state, task);
+    applyTools(rt.baselineTools);
     await restoreUserModel(ctx);
     updateStatus(ctx);
   }
@@ -258,55 +258,6 @@ export default function autorouter(pi: ExtensionAPI): void {
       : [];
   }
 
-  /** One git command, best-effort and time-boxed: a hang must not stall a turn. */
-  function gitOutput(cwd: string, args: string[], timeoutMs = 2_000): Promise<string | null> {
-    return new Promise((resolve) => {
-      try {
-        execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer: 1_048_576 }, (err, stdout) => {
-          resolve(err ? null : String(stdout));
-        });
-      } catch {
-        resolve(null);
-      }
-    });
-  }
-
-  /**
-   * Fingerprint the working tree CONTENT: `git diff` plus untracked files.
-   *
-   * Deliberately not `git status` alone: the index flips when a commit is made,
-   * and a commit is not a change to the code under review.
-   */
-  function fingerprintTree(cwd: string, paths: readonly string[]): Promise<string | null> {
-    const scope = paths.length > 0 ? ["--", ...paths] : [];
-    return Promise.all([
-      gitOutput(cwd, ["diff", ...scope]),
-      gitOutput(cwd, ["ls-files", "--others", "--exclude-standard", ...scope]),
-    ]).then(([diff, untracked]) => treeFingerprint(diff, untracked));
-  }
-
-  /**
-   * The change block handed to a review prompt, scoped to THIS task.
-   *
-   * The tool ledger is the reliable half (it is what tells "nothing changed"
-   * from "something changed"), and it is also the scope: unscoped git would
-   * show a previous task's leftovers as if the worker had made them.
-   *
-   * Also reports whether git showed any change, which the review decision needs
-   * for commands-only runs.
-   */
-  async function collectChanges(ctx: any, activity: WorkerActivity): Promise<{ summary: string; changed: boolean }> {
-    const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
-    const scope = activity.files.length > 0 ? ["--", ...activity.files] : [];
-    const [status, stat, diff] = await Promise.all([
-      gitOutput(cwd, ["status", "--short", ...scope]),
-      gitOutput(cwd, ["diff", "--stat", ...scope]),
-      gitOutput(cwd, ["diff", ...scope]),
-    ]);
-    const changed = gitShowsChange(status, stat, diff);
-    return { summary: renderChangeSummary({ activity, status, stat, diff }), changed };
-  }
-
   // ── Session lifecycle ─────────────────────────────────────────
 
   pi.on("session_start", guarded("session_start", async (_event, ctx) => {
@@ -330,9 +281,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       ? { provider: ctx.model.provider, modelId: ctx.model.id ?? ctx.model.modelId }
       : null);
     rt.state = createState(rt.config.routing.maxRounds, own, rt.config.routing.maxAskBoss ?? 0);
-    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter(
-      (name) => !BOSS_ONLY_TOOLS.has(name) && name !== ASK_BOSS_TOOL,
-    );
+    captureBaselineTools();
     updateStatus(ctx);
   }));
 
@@ -353,10 +302,14 @@ export default function autorouter(pi: ExtensionAPI): void {
 
     if (!event.prompt?.trim()) return;
 
+    // The session's own tools, recaptured here: the user may have changed them
+    // since the session started, and a parked task left the boss's set active.
+    captureBaselineTools();
+
     // A parked task: the boss stopped on the previous turn waiting for the
-    // user. A short reply or a plain go-ahead resumes it on the worker with the
-    // plan the boss already made — re-classifying would only rebuild the loop
-    // that stopped. A long, unrelated prompt abandons the parked plan.
+    // user. A plain go-ahead resumes it on the worker with the plan the boss
+    // already made — re-classifying would only rebuild the loop that stopped. A
+    // new request abandons the parked plan.
     const pending = rt.state.pendingTask;
     if (pending !== null) {
       if (isContinuation(event.prompt)) {
@@ -482,206 +435,19 @@ export default function autorouter(pi: ExtensionAPI): void {
     if (event?.isError !== true) noteActivity(rt.activity, event?.toolName, event?.input);
   }));
 
-  // ── Handoff tool ─────────────────────────────────────────────
+  // ── Tools ─────────────────────────────────────────────────────
 
-  pi.registerTool({
-    name: HANDOFF_TOOL,
-    label: "Delegate to worker",
-    description:
-      "Hand the current task to the worker model, which has the write tools. Use it once, on its own, with a self-contained task.",
-    promptSnippet: "Hand the task to the worker model (write access lives there)",
-    promptGuidelines: [
-      `Use ${HANDOFF_TOOL} when the work needs files changed or commands run: the boss cannot do either.`,
-    ],
-    // Never part of the session's baseline: the boss set adds it explicitly.
-    defaultActive: false,
-    parameters: {
-      type: "object",
-      properties: {
-        task: {
-          type: "string",
-          description: "Self-contained task: goal, constraints, acceptance, files, out of scope.",
-        },
-      },
-      required: ["task"],
-    } as never,
-    async execute(_toolCallId: string, params: { task?: string }, _signal: unknown, _onUpdate: unknown, ctx: any) {
-      try {
-        const task = typeof params?.task === "string" ? params.task.trim() : "";
-        if (!task) {
-          return { content: [{ type: "text", text: "delegate_to_worker needs a non-empty task." }], isError: true };
-        }
-        if (rt.state.phase !== "plan" && rt.state.phase !== "review") {
-          return { content: [{ type: "text", text: "Not in a boss phase: nothing to delegate." }], isError: true };
-        }
-        const worker = resolveRole("worker", ctx);
-        if (!worker) {
-          return {
-            content: [{ type: "text", text: "No worker model is available (check the chain and its auth)." }],
-            isError: true,
-          };
-        }
-        if (!(await switchRole(worker, ctx, workerToolSet()))) {
-          return {
-            content: [{ type: "text", text: `Could not switch to ${worker.provider}/${worker.modelId}.` }],
-            isError: true,
-          };
-        }
-        handoffToWork(rt.state, worker, task);
-        updateStatus(ctx);
-        log(`handoff → ${worker.provider}/${worker.modelId} (${task.length} chars)`);
-        return {
-          content: [
-            {
-              type: "text",
-              text:
-                `Handed off. You are now the WORKER (${worker.provider}/${worker.modelId}) with write access. ` +
-                "Implement the task above and verify it.",
-            },
-          ],
-          details: { worker: `${worker.provider}/${worker.modelId}` },
-        };
-      } catch (err) {
-        // A tool that throws is an uncaughtException too.
-        return {
-          content: [
-            { type: "text", text: `delegate_to_worker failed: ${err instanceof Error ? err.message : String(err)}` },
-          ],
-          isError: true,
-        };
-      }
+  registerTools(pi, {
+    get state() {
+      return rt.state;
     },
-  } as never);
-
-  pi.registerTool({
-    name: ANSWER_TOOL,
-    label: "Answer without code",
-    description:
-      "End a boss turn when the request needs no code change: a question, an explanation, a review, or a decision already made. State the answer in plain text, then call this.",
-    promptSnippet: "Close the turn when no code change is needed",
-    promptGuidelines: [
-      `Use ${ANSWER_TOOL} instead of ${HANDOFF_TOOL} when the request needs no code change, so the run knows the boss is finished.`,
-    ],
-    defaultActive: false,
-    parameters: {
-      type: "object",
-      properties: {
-        reason: {
-          type: "string",
-          description: "Short reason no code change is needed (e.g. \"answered a question\").",
-        },
-      },
-      required: [],
-    } as never,
-    async execute(_toolCallId: string, params: { reason?: string }, _signal: unknown, _onUpdate: unknown) {
-      markAnswered(rt.state);
-      log(`boss answered without code (${params?.reason ?? "no reason"})`);
-      return {
-        content: [{ type: "text", text: "Noted: no code change needed. Your answer above is final." }],
-      };
-    },
-  } as never);
-
-  pi.registerTool({
-    name: ASK_TOOL,
-    label: "Ask the user",
-    description:
-      "End the turn to ask the user something only they can answer (which environment, which design, a missing constraint). Write the question in plain text, then call this. The turn ends and the user replies.",
-    promptSnippet: "Ask the user and stop, when only they can settle something",
-    promptGuidelines: [
-      `Use ${ASK_TOOL} instead of guessing: a question handed to the worker is a question nobody answers.`,
-    ],
-    defaultActive: false,
-    parameters: {
-      type: "object",
-      properties: {},
-      required: [],
-    } as never,
-    async execute() {
-      markAskedUser(rt.state);
-      log("boss asked the user — waiting for an answer, not handing off");
-      return {
-        content: [{ type: "text", text: "Noted: your question is now with the user. The turn ends here." }],
-      };
-    },
-  } as never);
-
-  pi.registerTool({
-    name: ASK_BOSS_TOOL,
-    label: "Ask the boss",
-    description:
-      "Ask the boss model to decide something you should not settle alone: an ambiguity, a risky design choice, a missing constraint. It answers and you continue. Bounded per task; do not use it for progress reports.",
-    promptSnippet: "Ask the boss to decide something before you proceed",
-    promptGuidelines: [
-      `Use ${ASK_BOSS_TOOL} for a decision that changes the work and that the task does not settle, not for status updates.`,
-    ],
-    defaultActive: false,
-    parameters: {
-      type: "object",
-      properties: {
-        question: {
-          type: "string",
-          description: "Self-contained question: the context, the options, and what you already tried.",
-        },
-      },
-      required: ["question"],
-    } as never,
-    async execute(_toolCallId: string, params: { question?: string }, _signal: unknown, _onUpdate: unknown, ctx: any) {
-      try {
-        const question = typeof params?.question === "string" ? params.question.trim() : "";
-        if (!question) {
-          return { content: [{ type: "text", text: "ask_boss needs a non-empty question." }], isError: true };
-        }
-        if (rt.state.phase !== "work") {
-          return { content: [{ type: "text", text: "Not in the worker phase: nothing to ask." }], isError: true };
-        }
-        if (rt.state.askedBoss >= rt.state.maxAskBoss) {
-          return {
-            content: [
-              {
-                type: "text",
-                text: `No boss questions left this task (${rt.state.maxAskBoss}). Decide yourself and say what you chose.`,
-              },
-            ],
-          };
-        }
-        const boss = resolveRole("boss", ctx);
-        if (!boss) {
-          return {
-            content: [{ type: "text", text: "No boss model is available (check the chain and its auth)." }],
-            isError: true,
-          };
-        }
-        if (!(await switchRole(boss, ctx, bossToolSet()))) {
-          return {
-            content: [{ type: "text", text: `Could not switch to ${boss.provider}/${boss.modelId}.` }],
-            isError: true,
-          };
-        }
-        if (!startBossQuestion(rt.state, boss, question)) {
-          return { content: [{ type: "text", text: "Could not raise the question; decide yourself." }], isError: true };
-        }
-        updateStatus(ctx);
-        log(`worker question → ${boss.provider}/${boss.modelId} (${question.length} chars)`);
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Question sent to the boss (${boss.provider}/${boss.modelId}). Its answer comes back as your corrected task.`,
-            },
-          ],
-          details: { boss: `${boss.provider}/${boss.modelId}` },
-        };
-      } catch (err) {
-        return {
-          content: [
-            { type: "text", text: `ask_boss failed: ${err instanceof Error ? err.message : String(err)}` },
-          ],
-          isError: true,
-        };
-      }
-    },
-  } as never);
+    log,
+    updateStatus,
+    resolveRole,
+    switchRole,
+    bossToolSet,
+    workerToolSet,
+  });
 
   // ── End of run: review on failure, restore when done ─────────
 
@@ -871,7 +637,7 @@ export default function autorouter(pi: ExtensionAPI): void {
         alreadyReviewed: rt.reviewedTree !== null && rt.reviewedTree === currentTree,
       });
       if (decision !== "skip") {
-        const { summary: changeSummary, changed } = await collectChanges(ctx, rt.activity);
+        const { summary: changeSummary, changed } = await collectChanges(cwd, rt.activity);
         // Commands alone with nothing in git: a commit moved HEAD, no byte on disk
         // changed. The fingerprint cannot see that; the empty diff settles it.
         const commandsOnlyNoChange = rt.activity.files.length === 0 && hasActivity(rt.activity) && !changed;
@@ -925,133 +691,35 @@ export default function autorouter(pi: ExtensionAPI): void {
     await finishTask(ctx);
   }));
 
-  // ── Commands ─────────────────────────────────────────────────
+  // ── Command ───────────────────────────────────────────────────
 
-  const saveAndApply = async (ctx: any): Promise<void> => {
-    if (rt.configPath) await saveConfig(rt.config, rt.configPath).catch(() => undefined);
-    rt.statusBar = rt.config.ux.statusBar;
-    rt.log = rt.config.ux.log;
-    updateStatus(ctx);
-  };
-
-  /**
-   * `/autorouter` — the configuration menu, the equivalent of `/router config`.
-   * The catalog is read before opening: the component never awaits.
-   */
-  async function openMenu(ctx: any): Promise<void> {
-    if (ctx.mode !== "tui") {
-      ctx.ui.notify(
-        "autorouter: the configuration menu needs the TUI. Use /autorouter status, on, off, boss <p/m>, worker <p/m>.",
-        "info",
-      );
-      return;
-    }
-    const reg = registry(ctx);
-    const available: RegistryModel[] = (() => {
-      try {
-        return [...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])];
-      } catch {
-        return [];
-      }
-    })();
-    // The alias is not a catalog model, so it is offered explicitly — otherwise
-    // `pi/defaultModel` could be typed but never picked.
-    const models: RegistryModel[] = [
-      { provider: PI_DEFAULT.provider, id: PI_DEFAULT.model },
-      ...available,
-    ];
-    const classifiers: ClassifierModel[] = await (async () => {
-      try {
-        if (typeof reg?.getAvailableOfType === "function") {
-          return [...(await reg.getAvailableOfType("classifier"))] as ClassifierModel[];
-        }
-        return [...(reg?.getModelsOfType?.("classifier") ?? [])] as ClassifierModel[];
-      } catch {
-        return [];
-      }
-    })();
-
-    const saved = await ctx.ui.custom<AutoConfig | null>(
-      (tui: any, theme: any, keybindings: any, done: (v: AutoConfig | null) => void) =>
-        createConfigMenu({
-          config: rt.config,
-          models,
-          classifiers,
-          theme,
-          tui,
-          keybindings,
-          onSave: (config) => done(config),
-          onCancel: () => done(null),
-        }),
-    );
-    if (!saved) return;
-    rt.config = saved;
-    rt.statusBar = saved.ux.statusBar;
-    rt.log = saved.ux.log;
-    if (rt.configPath) await saveConfig(saved, rt.configPath).catch(() => undefined);
-    updateStatus(ctx);
-    ctx.ui.notify(`autorouter: configuration saved to ${rt.configPath}`, "info");
-    const shared = sharedModels(saved);
-    if (shared.length > 0) {
-      ctx.ui.notify(
-        `autorouter: ⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`,
-        "warning",
-      );
-    }
-  }
-
-  pi.registerCommand("autorouter", {
-    description: "autorouter: configuration menu (no args), status, on/off, boss/model, worker/model",
-    getArgumentCompletions: (prefix: string) => {
-      const cmds = ["config", "status", "on", "off", "boss", "worker"].filter((c) => c.startsWith(prefix.trim()));
-      return cmds.length ? cmds.map((c) => ({ value: c, label: c })) : null;
+  registerCommand(pi, {
+    get config() {
+      return rt.config;
     },
-    handler: async (args: string, ctx: any) => {
-      const raw = args.trim();
-      const [cmd, ...rest] = raw.split(/\s+/);
-      const arg = (cmd ?? "").toLowerCase();
-
-      if (!arg || arg === "config" || arg === "menu") {
-        await openMenu(ctx);
-        return;
-      }
-      if (arg === "status") {
-        const boss = rt.config.boss.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
-        const worker = rt.config.worker.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
-        const shared = sharedModels(rt.config);
-        ctx.ui.notify(
-          `autorouter: ${rt.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(rt.state)}` +
-            (shared.length > 0
-              ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
-              : ""),
-          shared.length > 0 ? "warning" : "info",
-        );
-        return;
-      }
-      if (arg === "on" || arg === "off") {
-        rt.config.enabled = arg === "on";
-        if (!rt.config.enabled) await finishTask(ctx);
-        await saveAndApply(ctx);
-        ctx.ui.notify(`autorouter: ${rt.config.enabled ? "on" : "off"}`, "info");
-        return;
-      }
-      if (arg === "boss" || arg === "worker") {
-        const ref = rest[0] ?? "";
-        const [provider, ...modelParts] = ref.split("/");
-        const model = modelParts.join("/");
-        if (!provider || !model) {
-          ctx.ui.notify(`autorouter: usage /autorouter ${arg} <provider/model>`, "warning");
-          return;
-        }
-        const entry = { provider, model, priority: 1 };
-        const models = rt.config[arg].models.filter((m) => m.provider !== provider || m.model !== model);
-        rt.config[arg].models = [entry, ...models.map((m, i) => ({ ...m, priority: i + 2 }))];
-        await saveAndApply(ctx);
-        ctx.ui.notify(`autorouter: ${arg} chain starts with ${provider}/${model}`, "info");
-        return;
-      }
-      ctx.ui.notify("autorouter: usage /autorouter [status|on|off|boss <p/m>|worker <p/m>]", "info");
+    set config(config: AutoConfig) {
+      rt.config = config;
     },
+    get configPath() {
+      return rt.configPath;
+    },
+    get statusBar() {
+      return rt.statusBar;
+    },
+    set statusBar(on: boolean) {
+      rt.statusBar = on;
+    },
+    get log() {
+      return rt.log;
+    },
+    set log(on: boolean) {
+      rt.log = on;
+    },
+    get state() {
+      return rt.state;
+    },
+    registry,
+    updateStatus,
+    finishTask,
   });
 }
-

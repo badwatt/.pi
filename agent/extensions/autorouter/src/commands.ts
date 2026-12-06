@@ -1,0 +1,183 @@
+/**
+ * autorouter — the `/autorouter` command and its configuration menu.
+ *
+ * No arguments opens the menu (the equivalent of `/router config`); the
+ * subcommands cover the everyday edits without leaving the keyboard. Model
+ * entries are checked against the registry before they are saved, so a typo
+ * cannot silently bench a chain.
+ */
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { saveConfig } from "./config.js";
+import { isPiDefault, PI_DEFAULT } from "./pi-default.js";
+import { describeState } from "./status.js";
+import { createConfigMenu } from "./tui/menu.js";
+import { sharedModels, unresolvedModels } from "./validate.js";
+import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel } from "./types.js";
+import type { AutoState } from "./phases.js";
+
+/** The live router, read and written through the accessors so nothing goes stale. */
+export interface CommandDeps {
+  get config(): AutoConfig;
+  set config(config: AutoConfig);
+  get configPath(): string;
+  get statusBar(): boolean;
+  set statusBar(on: boolean);
+  get log(): boolean;
+  set log(on: boolean);
+  get state(): AutoState;
+  registry(ctx: any): ModelRegistryLike | undefined;
+  updateStatus(ctx: any): void;
+  finishTask(ctx: any): Promise<void>;
+}
+
+/** Warn about a configuration that will misbehave, without blocking the change. */
+function reportChecks(ctx: any, config: AutoConfig, reg: ModelRegistryLike | undefined): void {
+  const shared = sharedModels(config);
+  if (shared.length > 0) {
+    ctx.ui.notify(
+      `autorouter: ⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`,
+      "warning",
+    );
+  }
+  const missing = [
+    ...unresolvedModels(config.boss?.models, reg?.find),
+    ...unresolvedModels(config.worker?.models, reg?.find),
+  ];
+  if (missing.length > 0) {
+    ctx.ui.notify(`autorouter: ⚠ not in this session's catalog: ${[...new Set(missing)].sort().join(", ")}`, "warning");
+  }
+}
+
+export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
+  const saveAndApply = async (ctx: any): Promise<void> => {
+    if (deps.configPath) await saveConfig(deps.config, deps.configPath).catch(() => undefined);
+    deps.statusBar = deps.config.ux.statusBar;
+    deps.log = deps.config.ux.log;
+    deps.updateStatus(ctx);
+  };
+
+  /** Whether the session's catalog knows this model. The alias resolves later. */
+  const knownModel = (ctx: any, provider: string, model: string): boolean => {
+    if (isPiDefault({ provider, model })) return true;
+    try {
+      return !!deps.registry(ctx)?.find?.(provider, model);
+    } catch {
+      return false;
+    }
+  };
+
+  async function openMenu(ctx: any): Promise<void> {
+    if (ctx.mode !== "tui") {
+      ctx.ui.notify(
+        "autorouter: the configuration menu needs the TUI. Use /autorouter status, on, off, boss <p/m>, worker <p/m>.",
+        "info",
+      );
+      return;
+    }
+    const reg = deps.registry(ctx);
+    const available: RegistryModel[] = (() => {
+      try {
+        return [...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])];
+      } catch {
+        return [];
+      }
+    })();
+    // The alias is not a catalog model, so it is offered explicitly — otherwise
+    // `pi/defaultModel` could be typed but never picked.
+    const models: RegistryModel[] = [
+      { provider: PI_DEFAULT.provider, id: PI_DEFAULT.model },
+      ...available,
+    ];
+    const classifiers: ClassifierModel[] = await (async () => {
+      try {
+        if (typeof reg?.getAvailableOfType === "function") {
+          return [...(await reg.getAvailableOfType("classifier"))] as ClassifierModel[];
+        }
+        return [...(reg?.getModelsOfType?.("classifier") ?? [])] as ClassifierModel[];
+      } catch {
+        return [];
+      }
+    })();
+
+    const saved = await ctx.ui.custom<AutoConfig | null>(
+      (tui: any, theme: any, keybindings: any, done: (v: AutoConfig | null) => void) =>
+        createConfigMenu({
+          config: deps.config,
+          models,
+          classifiers,
+          theme,
+          tui,
+          keybindings,
+          onSave: (config) => done(config),
+          onCancel: () => done(null),
+        }),
+    );
+    if (!saved) return;
+    deps.config = saved;
+    deps.statusBar = saved.ux.statusBar;
+    deps.log = saved.ux.log;
+    if (deps.configPath) await saveConfig(saved, deps.configPath).catch(() => undefined);
+    deps.updateStatus(ctx);
+    ctx.ui.notify(`autorouter: configuration saved to ${deps.configPath}`, "info");
+    reportChecks(ctx, saved, reg);
+  }
+
+  pi.registerCommand("autorouter", {
+    description: "autorouter: configuration menu (no args), status, on/off, boss/model, worker/model",
+    getArgumentCompletions: (prefix: string) => {
+      const cmds = ["config", "status", "on", "off", "boss", "worker"].filter((c) => c.startsWith(prefix.trim()));
+      return cmds.length ? cmds.map((c) => ({ value: c, label: c })) : null;
+    },
+    handler: async (args: string, ctx: any) => {
+      const raw = args.trim();
+      const [cmd, ...rest] = raw.split(/\s+/);
+      const arg = (cmd ?? "").toLowerCase();
+
+      if (!arg || arg === "config" || arg === "menu") {
+        await openMenu(ctx);
+        return;
+      }
+      if (arg === "status") {
+        const boss = deps.config.boss.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
+        const worker = deps.config.worker.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
+        const shared = sharedModels(deps.config);
+        ctx.ui.notify(
+          `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(deps.state)}` +
+            (shared.length > 0
+              ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
+              : ""),
+          shared.length > 0 ? "warning" : "info",
+        );
+        return;
+      }
+      if (arg === "on" || arg === "off") {
+        deps.config.enabled = arg === "on";
+        if (!deps.config.enabled) await deps.finishTask(ctx);
+        await saveAndApply(ctx);
+        ctx.ui.notify(`autorouter: ${deps.config.enabled ? "on" : "off"}`, "info");
+        return;
+      }
+      if (arg === "boss" || arg === "worker") {
+        const ref = rest[0] ?? "";
+        const [provider, ...modelParts] = ref.split("/");
+        const model = modelParts.join("/");
+        if (!provider || !model) {
+          ctx.ui.notify(`autorouter: usage /autorouter ${arg} <provider/model>`, "warning");
+          return;
+        }
+        if (!knownModel(ctx, provider, model)) {
+          ctx.ui.notify(`autorouter: ${provider}/${model} is not a model this session can use`, "warning");
+          return;
+        }
+        const entry = { provider, model, priority: 1 };
+        const models = deps.config[arg].models.filter((m) => m.provider !== provider || m.model !== model);
+        deps.config[arg].models = [entry, ...models.map((m, i) => ({ ...m, priority: i + 2 }))];
+        await saveAndApply(ctx);
+        ctx.ui.notify(`autorouter: ${arg} chain starts with ${provider}/${model}`, "info");
+        return;
+      }
+      ctx.ui.notify("autorouter: usage /autorouter [status|on|off|boss <p/m>|worker <p/m>]", "info");
+    },
+  });
+}

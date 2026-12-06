@@ -96,6 +96,8 @@ Other subcommands:
 - This is the only model router in the repo: it must not run alongside another one, because both drive the session model and the tool set.
 - Handoff is a real model switch inside the same run (`pi.setModel` + `pi.setActiveTools`), verified against pi 1.8. Each switch forfeits the prompt cache for that model, which is why `maxRounds` defaults to 2.
 - `ask_boss` is a real boss turn with the whole session behind it, which is why `maxAskBoss` is small: the worker is told to use it for decisions, not for progress reports.
+- Code layout: `index.ts` wires the hooks (routing, review, handoff), `tools.ts` holds the four tools, `commands.ts` the `/autorouter` command and menu, `git.ts` the working-tree probing, `decision.ts` the one decision-model transport, and `phases.ts` the pure state machine.
+- A model entry is checked against the session catalog before it is saved (`/autorouter boss|worker` refuses an unknown one; the menu warns), and the session's tool set is recaptured at the start of every task, so a `/tools` change between tasks reaches the worker.
 - The phase instruction is appended to pi's own system prompt per request, so the boss and the worker never see each other's rules.
 
 Run the tests with `node --test tests/*.test.ts` from this directory.
