@@ -43,6 +43,11 @@ export interface AutoConfig {
     maxAskBoss: number;
     /** When a finished worker run is worth reviewing (see review.ts). */
     review: ReviewConfig;
+    /**
+     * Headroom kept under the model's window when trimming the request's output
+     * limit, so a low input estimate cannot overrun the window. 0 disables it.
+     */
+    outputMarginTokens: number;
   };
   ux: { statusBar: boolean; toast: boolean; log: boolean };
 }

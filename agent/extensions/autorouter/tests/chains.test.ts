@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   BILLING_COOLDOWN_MS,
+  capOutputTokens,
   detectFailoverError,
   firstInChain,
   isContextOverflow,
@@ -9,6 +10,7 @@ import {
   markFailed,
   modelKey,
   nextInChain,
+  OUTPUT_FLOOR_TOKENS,
   resolveChain,
 } from "../src/chains.ts";
 
@@ -69,4 +71,68 @@ test("a context-length rejection is recognised and not mistaken for a rate limit
   assert.equal(isContextOverflow("rate limit reached: too many requests"), false);
   assert.equal(isContextOverflow("connection reset by peer"), false);
   assert.equal(isContextOverflow(undefined), false);
+});
+
+test("the output limit is trimmed so input plus output leaves the margin", () => {
+  const payload = { model: "m", max_tokens: 943_718 };
+  const capped = capOutputTokens(payload, {
+    contextWindow: 1_048_576,
+    estimatedInput: 265_148,
+    margin: 65_536,
+    floor: OUTPUT_FLOOR_TOKENS,
+  });
+  // 1_048_576 - 265_148 - 65_536 = 717_892
+  assert.equal(capped.max_tokens, 717_892);
+  // A new object: the caller's payload must not be mutated.
+  assert.notEqual(capped, payload);
+  assert.equal(payload.max_tokens, 943_718);
+});
+
+test("max_completion_tokens is capped too, and wins only when max_tokens is absent", () => {
+  const options = { contextWindow: 100_000, estimatedInput: 20_000, margin: 10_000, floor: 1024 };
+  assert.equal(capOutputTokens({ max_completion_tokens: 90_000 }, options).max_completion_tokens, 70_000);
+  const both = capOutputTokens({ max_tokens: 90_000, max_completion_tokens: 90_000 }, options);
+  assert.equal(both.max_tokens, 70_000);
+  assert.equal(both.max_completion_tokens, 90_000);
+});
+
+test("a request that already fits is left untouched", () => {
+  const payload = { max_tokens: 4096 };
+  assert.equal(
+    capOutputTokens(payload, { contextWindow: 100_000, estimatedInput: 1000, margin: 65_536, floor: 1024 }),
+    payload,
+  );
+});
+
+test("nothing to cap: no field, no window, no estimate, or no margin", () => {
+  const full = { contextWindow: 100_000, estimatedInput: 90_000, margin: 65_536, floor: 1024 };
+  const bare = { model: "m" };
+  assert.equal(capOutputTokens(bare, full), bare);
+  const zero = { max_tokens: 0 };
+  assert.equal(capOutputTokens(zero, full), zero);
+  const payload = { max_tokens: 50_000 };
+  assert.equal(capOutputTokens(payload, { ...full, contextWindow: undefined }), payload);
+  assert.equal(capOutputTokens(payload, { ...full, contextWindow: 0 }), payload);
+  assert.equal(capOutputTokens(payload, { ...full, contextWindow: Number.NaN }), payload);
+  assert.equal(capOutputTokens(payload, { ...full, estimatedInput: undefined }), payload);
+  assert.equal(capOutputTokens(payload, { ...full, estimatedInput: Number.POSITIVE_INFINITY }), payload);
+  assert.equal(capOutputTokens(payload, { ...full, margin: 0 }), payload);
+  assert.equal(capOutputTokens(payload, { ...full, margin: -1 }), payload);
+});
+
+test("a cap below the floor is abandoned for pi's compaction", () => {
+  const payload = { max_tokens: 50_000 };
+  // 100_000 - 99_000 - 500 = 500 < 1024
+  assert.equal(capOutputTokens(payload, { contextWindow: 100_000, estimatedInput: 99_000, margin: 500, floor: 1024 }), payload);
+  // 100_000 - 98_000 - 500 = 1500 >= 1024, so it caps to 1500.
+  assert.equal(
+    capOutputTokens(payload, { contextWindow: 100_000, estimatedInput: 98_000, margin: 500, floor: 1024 }).max_tokens,
+    1500,
+  );
+});
+
+test("a limit is never increased", () => {
+  const payload = { max_tokens: 100 };
+  const capped = capOutputTokens(payload, { contextWindow: 1_000_000, estimatedInput: 1000, margin: 65_536, floor: 1024 });
+  assert.equal(capped, payload);
 });

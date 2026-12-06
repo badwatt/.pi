@@ -11,6 +11,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { saveConfig } from "./config.js";
 import { isPiDefault, PI_DEFAULT } from "./pi-default.js";
 import { describeState } from "./status.js";
+import { formatLedger, type Ledger } from "./ledger.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { sharedModels, unresolvedModels } from "./validate.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel } from "./types.js";
@@ -26,6 +27,7 @@ export interface CommandDeps {
   get log(): boolean;
   set log(on: boolean);
   get state(): AutoState;
+  get ledger(): Ledger;
   registry(ctx: any): ModelRegistryLike | undefined;
   updateStatus(ctx: any): void;
   finishTask(ctx: any): Promise<void>;
@@ -143,7 +145,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         const worker = deps.config.worker.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
         const shared = sharedModels(deps.config);
         ctx.ui.notify(
-          `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(deps.state)}` +
+          `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(deps.state)}\n${formatLedger(deps.ledger)}` +
             (shared.length > 0
               ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
               : ""),

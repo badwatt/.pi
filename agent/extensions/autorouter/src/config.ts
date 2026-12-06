@@ -43,6 +43,9 @@ export const DEFAULT_CONFIG: AutoConfig = {
     // Reviewing complex tasks is the default; the simple-task file threshold
     // stays off until asked for.
     review: { onComplex: true, simpleMinFiles: 0, confidence: 0.7 },
+    // pi sends max_tokens = window - its own input estimate with no slack; an
+    // under-estimate (an expanded image) overruns the window. Keep 64k back.
+    outputMarginTokens: 65_536,
   },
   ux: { statusBar: true, toast: true, log: false },
 };

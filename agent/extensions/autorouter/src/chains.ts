@@ -92,6 +92,58 @@ export function isContextOverflow(message: string | undefined | null): boolean {
   return /context[_ -]?length|context_length_exceeded|maximum context|too many tokens/i.test(message);
 }
 
+/**
+ * Smallest output limit worth sending. Below this the cap is abandoned and
+ * pi's own compaction is left to deal with the window: a trimmed-to-nothing
+ * response is less useful than an honest "session too long".
+ */
+export const OUTPUT_FLOOR_TOKENS = 1024;
+
+/** The two field names a provider payload can carry an output limit in. */
+const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"] as const;
+
+export interface CapOptions {
+  contextWindow?: number;
+  estimatedInput?: number;
+  /** Headroom kept for the estimate being low. 0 disables the cap. */
+  margin?: number;
+  floor?: number;
+}
+
+const isPositive = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
+
+/**
+ * Trim the request's output limit so input plus output fit the window.
+ *
+ * Pi sends `min(model maxTokens, window - its own estimate)` with no slack: an
+ * under-estimate (an image the provider expands, a tokenizer difference) makes
+ * the provider reject the whole request with `context_length_exceeded`. The
+ * router keeps a margin here instead of letting that happen.
+ *
+ * Returns the payload unchanged when it cannot or should not act: no limit
+ * field, no usable window or estimate, a margin of 0, a cap below `floor` (then
+ * pi's compaction owns the window), or nothing to gain. Never increases a
+ * limit.
+ */
+export function capOutputTokens<T extends Record<string, unknown>>(payload: T, options: CapOptions): T {
+  const { contextWindow, estimatedInput, margin = 0, floor = 0 } = options;
+  if (!isPositive(contextWindow) || !isPositive(estimatedInput)) return payload;
+  if (!isPositive(margin)) return payload;
+
+  const field = OUTPUT_FIELDS.find((name) => isPositive(payload[name]));
+  if (!field) return payload;
+
+  const current = payload[field] as number;
+  const available = contextWindow - estimatedInput - margin;
+  // Nothing usable left: pi's compaction must cut the session, not the answer.
+  if (available < floor) return payload;
+
+  const cap = Math.min(current, available);
+  if (cap >= current) return payload;
+  return { ...payload, [field]: Math.floor(cap) };
+}
+
 export interface ChainDeps {
   /** pi's registry: a model missing here cannot be switched to. */
   find?: (provider: string, modelId: string) => unknown;

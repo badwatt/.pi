@@ -17,12 +17,14 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
+  capOutputTokens,
   detectFailoverError,
   firstInChain,
   isContextOverflow,
   markFailed,
   modelKey,
   nextInChain,
+  OUTPUT_FLOOR_TOKENS,
   type Cooldowns,
 } from "./chains.js";
 import { emptyActivity, hasActivity, noteActivity, type WorkerActivity } from "./changes.js";
@@ -52,6 +54,7 @@ import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, isReadOnlyPhase, ph
 import { buildUserContext, isContinuation, mapUserNeed } from "./user-input.js";
 import { lastAssistantError, lastAssistantText } from "./transcript.js";
 import { statusLabel } from "./status.js";
+import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type Ledger, type LedgerRole } from "./ledger.js";
 import { expandPiDefault, type PiDefaults } from "./pi-default.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RoleModel } from "./types.js";
 
@@ -91,6 +94,8 @@ interface Runtime {
   /** Fingerprint of the tree state already reviewed, so a diff is never
    * reviewed twice. */
   reviewedTree: string | null;
+  /** What each role cost this task, and how many model switches it took. */
+  ledger: Ledger;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -109,6 +114,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     activity: emptyActivity(),
     treeBaseline: null,
     reviewedTree: null,
+    ledger: emptyLedger(),
   };
 
   const log = (message: string): void => {
@@ -172,11 +178,17 @@ export default function autorouter(pi: ExtensionAPI): void {
         log(`model not found: ${role.provider}/${role.modelId}`);
         return false;
       }
+      const before = ctx?.model
+        ? modelKey(ctx.model.provider, ctx.model.id ?? ctx.model.modelId)
+        : null;
       const ok = await pi.setModel(model as never);
       if (!ok) {
         log(`setModel refused (auth?): ${role.provider}/${role.modelId}`);
         return false;
       }
+      // Re-selecting the same model (every follow-up turn) costs no cache, so
+      // only a REAL change is counted.
+      if (before !== modelKey(role.provider, role.modelId)) noteSwitch(rt.ledger);
     }
     applyTools(tools);
     return true;
@@ -200,6 +212,7 @@ export default function autorouter(pi: ExtensionAPI): void {
 
   /** End of task: the user gets their model and their tools back. */
   async function finishTask(ctx: any): Promise<void> {
+    log(formatLedger(rt.ledger));
     finish(rt.state);
     rt.retryQueued = false;
     rt.autoHandoffDone = false;
@@ -338,6 +351,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     recordTask(rt.state, event.prompt);
     rt.activity = emptyActivity();
     rt.reviewedTree = null;
+    rt.ledger = emptyLedger();
     // Started here, NOT awaited: this must capture the tree before the worker
     // touches it, and it must not add latency to the turn. Scoped to nothing
     // yet (the ledger is empty), so it is the whole working tree — which is what
@@ -352,6 +366,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     }
 
     const endpoints = classifyEndpoints(ctx);
+    noteDecision(rt.ledger);
     const effort = await askDecision(
       registry(ctx),
       endpoints,
@@ -394,18 +409,36 @@ export default function autorouter(pi: ExtensionAPI): void {
   // the request rather than to the run. Pi rebuilds the payload per request, so
   // this appends exactly once each time.
 
-  pi.on("before_provider_request", guarded("before_provider_request", (event: any) => {
+  pi.on("before_provider_request", guarded("before_provider_request", (event: any, ctx: any) => {
     if (!rt.config.enabled || rt.state.phase === "idle") return;
     const payload = event?.payload;
     if (!payload || !Array.isArray(payload.messages)) return;
-    const index = payload.messages.findIndex((m: any) => m?.role === "system");
-    if (index < 0) return;
+
+    // The instruction first: the phase can change mid-run (delegate), so it is
+    // attached per request rather than per run, and pi rebuilds the payload each
+    // time so it is appended exactly once.
     const instruction = phaseInstruction(rt.state);
-    if (!instruction) return;
-    const base = typeof payload.messages[index].content === "string" ? payload.messages[index].content : "";
-    const messages = [...payload.messages];
-    messages[index] = { ...messages[index], content: `${base}\n\n${instruction}` };
-    return { ...payload, messages };
+    const index = instruction ? payload.messages.findIndex((m: any) => m?.role === "system") : -1;
+    const rewritten = index < 0
+      ? payload
+      : (() => {
+          const base = typeof payload.messages[index].content === "string" ? payload.messages[index].content : "";
+          const messages = [...payload.messages];
+          messages[index] = { ...messages[index], content: `${base}\n\n${instruction}` };
+          return { ...payload, messages };
+        })();
+
+    // Then the output limit, in the SAME payload: pi sends the window minus its
+    // own input estimate with no slack, so an under-estimate (an expanded image)
+    // overruns it. `undefined` back means nothing changed.
+    const usage = ctx?.getContextUsage?.();
+    const capped = capOutputTokens(rewritten, {
+      contextWindow: typeof ctx?.model?.contextWindow === "number" ? ctx.model.contextWindow : undefined,
+      estimatedInput: typeof usage?.tokens === "number" ? usage.tokens : undefined,
+      margin: rt.config.routing.outputMarginTokens,
+      floor: OUTPUT_FLOOR_TOKENS,
+    });
+    return capped === payload ? undefined : capped;
   }));
 
   // ── Read-only gate ───────────────────────────────────────────
@@ -433,6 +466,18 @@ export default function autorouter(pi: ExtensionAPI): void {
     // A FAILED write did not change anything, so it must not count as activity:
     // otherwise a worker whose only edit was rejected would look productive.
     if (event?.isError !== true) noteActivity(rt.activity, event?.toolName, event?.input);
+  }));
+
+  // Which role the current phase spends its tokens as.
+  const currentRole = (): LedgerRole =>
+    rt.state.phase === "work" ? "worker" : rt.state.phase === "idle" ? "other" : "boss";
+
+  // Every completed assistant response is billed to the role that was driving it.
+  pi.on("message_end", guarded("message_end", (event: any) => {
+    if (!rt.config.enabled) return;
+    const message = event?.message;
+    if (message?.role !== "assistant") return;
+    recordUsage(rt.ledger, currentRole(), message.usage);
   }));
 
   // ── Tools ─────────────────────────────────────────────────────
@@ -557,6 +602,7 @@ export default function autorouter(pi: ExtensionAPI): void {
         ? true
         : await (async () => {
             // The explicit tool settles it; otherwise ask.
+            noteDecision(rt.ledger);
             const verdict = await askDecision(
               registry(ctx),
               classifyEndpoints(ctx),
@@ -649,6 +695,7 @@ export default function autorouter(pi: ExtensionAPI): void {
         if (commandsOnlyNoChange) log("commands changed no content — nothing to review");
         if (!commandsOnlyNoChange) {
           if (decision === "ask-model") {
+            noteDecision(rt.ledger);
             const verdict = await askDecision(
               registry(ctx),
               classifyEndpoints(ctx),
@@ -721,6 +768,9 @@ export default function autorouter(pi: ExtensionAPI): void {
     },
     get state() {
       return rt.state;
+    },
+    get ledger() {
+      return rt.ledger;
     },
     registry,
     updateStatus,

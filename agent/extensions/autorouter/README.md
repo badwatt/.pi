@@ -21,6 +21,8 @@ prompt ──► classifier (decision model)
 - **The worker can ask the boss** mid-task with `ask_boss` (a decision it should not make alone: an ambiguity, a risky choice). The boss answers and the answer travels back as the worker's next task; a boss that replies in plain text has its answer handed over automatically, and one that needs you escalates with `ask_user`. Bounded by `routing.maxAskBoss`, so a cheap worker cannot outsource its thinking.
 - **Review of the changes** (no failure involved): when the worker finishes clean, the decision model answers one yes/no question about the changes, and the boss reviews when the answer is yes, doubtful, or missing. A worker that changed **nothing** is reviewed without asking anyone — no model can be consulted about work that does not exist. The review prompt carries the request, the plan, the files the worker edited, `git status --short`, `git diff --stat` and the diff, so the boss judges instead of hunting with `read`/`grep`. Only the files this task touched: an unscoped `git status` would show a previous task's leftovers as if the worker had made them. A diff that was already reviewed is not reviewed twice.
 - **Restores your model and tools** when the task ends.
+- **Output margin**: on every request of a router-driven phase the output limit is trimmed so input plus output fit the window with `routing.outputMarginTokens` to spare (see the config notes below). The first request of a fresh session is the one exception: before any response pi has no context estimate, so there is nothing to correct.
+- **Per-role accounting**: `/autorouter status` ends with one line — `boss 12.3k in/1.1k out · worker 40k in/2k out · switches 3 · decisions 2` — and `ux.log` prints it when a task ends. Only the roles that ran are listed; `switches` counts the times the model actually changed (every one of those lost the prompt cache) and `decisions` the classifier calls the router paid for.
 - **Failover**: a credit/rate error on the role model benches it for the billing horizon and continues the same task on the next model of that role's chain, once per run.
 
 ## Configuration
@@ -41,7 +43,8 @@ prompt ──► classifier (decision model)
     "minConfidence": 0.5,
     "maxRounds": 2,
     "maxAskBoss": 2,
-    "review": { "onComplex": true, "simpleMinFiles": 0, "confidence": 0.7 }
+    "review": { "onComplex": true, "simpleMinFiles": 0, "confidence": 0.7 },
+    "outputMarginTokens": 65536
   },
   "ux": { "statusBar": true, "toast": true, "log": false }
 }
@@ -52,6 +55,7 @@ prompt ──► classifier (decision model)
 - `classifier.mode: "off"` plans every turn. `models: []` behaves the same way.
 - `routing.review` decides when a *clean* worker run is reviewed: `onComplex` (default `true`) asks the decision model about tasks that started on the boss; `simpleMinFiles` (default `0`, off) also asks about simple tasks that edited that many files or more. `confidence` (default `0.7`) is how sure a "no" must be before it is believed — below it the answer counts as doubtful and the review happens anyway. It has its own bar because the effort threshold (0.5) would accept a coin flip.
 - `routing.maxAskBoss` (default `2`) caps worker → boss questions per task; `0` disables `ask_boss` and the worker decides on its own.
+- `routing.outputMarginTokens` (default `65536`, `0` disables) is the headroom held under the model's window when the request's output limit is trimmed. Pi asks for `max_tokens = min(model maxTokens, window - its own input estimate)` and keeps nothing back for that estimate being low, so an expanded image is enough to make the provider reject the whole request with `context_length_exceeded`. Trimming never raises a limit, and it gives up — leaving pi's own compaction to act — when less than 1024 tokens would remain, because a response trimmed to nothing is worse than an honest "session too long".
 - **Commands alone are not a change.** The review is triggered by files edited through `edit`/`write`; a worker that only ran commands is reviewed only when the working tree actually changed (so `sed -i` counts, and a `git commit` does not). That is what stopped administrative tasks from being sent off for a code review.
 - The parked model used when a task is interrupted lives in `~/.cache/.pi/autorouter/state.json`; it is consumed (deleted) when the next session reads it.
 
@@ -86,7 +90,7 @@ Other subcommands:
 
 | Command | Effect |
 |---|---|
-| `/autorouter status` | Enabled state, chains and current phase |
+| `/autorouter status` | Enabled state, chains, current phase and the task's token ledger |
 | `/autorouter on` / `off` | Enable or disable (disabling restores your model) |
 | `/autorouter boss <provider/model>` | Put a model at the head of the boss chain |
 | `/autorouter worker <provider/model>` | Same for the worker chain |
@@ -96,7 +100,7 @@ Other subcommands:
 - This is the only model router in the repo: it must not run alongside another one, because both drive the session model and the tool set.
 - Handoff is a real model switch inside the same run (`pi.setModel` + `pi.setActiveTools`), verified against pi 1.8. Each switch forfeits the prompt cache for that model, which is why `maxRounds` defaults to 2.
 - `ask_boss` is a real boss turn with the whole session behind it, which is why `maxAskBoss` is small: the worker is told to use it for decisions, not for progress reports.
-- Code layout: `index.ts` wires the hooks (routing, review, handoff), `tools.ts` holds the four tools, `commands.ts` the `/autorouter` command and menu, `git.ts` the working-tree probing, `decision.ts` the one decision-model transport, and `phases.ts` the pure state machine.
+- Code layout: `index.ts` wires the hooks (routing, review, handoff), `tools.ts` holds the four tools, `commands.ts` the `/autorouter` command and menu, `git.ts` the working-tree probing, `decision.ts` the one decision-model transport, `ledger.ts` the per-role accounting, `chains.ts` the pure chain/output-limit policy, and `phases.ts` the pure state machine.
 - A model entry is checked against the session catalog before it is saved (`/autorouter boss|worker` refuses an unknown one; the menu warns), and the session's tool set is recaptured at the start of every task, so a `/tools` change between tasks reaches the worker.
 - The phase instruction is appended to pi's own system prompt per request, so the boss and the worker never see each other's rules.
 
