@@ -29,7 +29,7 @@ import {
   type Cooldowns,
 } from "./chains.js";
 import { emptyActivity, hasActivity, noteActivity, type WorkerActivity } from "./changes.js";
-import { collectChanges, fingerprintTree } from "./git.js";
+import { collectChanges, snapshotTree, type TreeSnapshot } from "./git.js";
 import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
@@ -94,7 +94,7 @@ interface Runtime {
    * Fingerprint of the tree before this task's first request, started (not
    * awaited) so it captures the pre-work state without adding latency.
    */
-  treeBaseline: Promise<string | null> | null;
+  treeBaseline: Promise<TreeSnapshot> | null;
   /** Fingerprint of the tree state already reviewed, so a diff is never
    * reviewed twice. */
   reviewedTree: string | null;
@@ -548,7 +548,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     // yet (the ledger is empty), so it is the whole working tree — which is what
     // "did anything change during this task" needs as a baseline.
     const baselineCwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
-    rt.treeBaseline = fingerprintTree(baselineCwd, []);
+    rt.treeBaseline = snapshotTree(baselineCwd);
 
     const worker = resolveRole("worker", ctx);
     if (!worker) {
@@ -909,10 +909,13 @@ export default function autorouter(pi: ExtensionAPI): void {
     // no model can be consulted about work that does not exist.
     if (rt.state.phase === "work" && rt.state.rounds < rt.state.maxRounds) {
       const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
-      const currentTree = await fingerprintTree(cwd, []);
-      const baseline = (await rt.treeBaseline) ?? null;
+      const baseline = await rt.treeBaseline;
+      const currentSnapshot = await snapshotTree(cwd, baseline?.dirtyPaths ?? []);
+      const currentTree = currentSnapshot.fingerprint;
       // Only meaningful when we could read the tree at all.
-      const treeChanged = currentTree !== null && baseline !== null && currentTree !== baseline;
+      const treeChanged = baseline?.fingerprint == null || currentTree === null
+        ? hasActivity(rt.activity)
+        : currentTree !== baseline.fingerprint;
       const alreadyReviewed = rt.reviewedTree !== null && rt.reviewedTree === currentTree;
       const rawDecision = reviewPolicy({
         edited: rt.activity.files.length > 0,
@@ -941,7 +944,12 @@ export default function autorouter(pi: ExtensionAPI): void {
         done: rt.state.doneSteps.includes(step.n),
       }));
       if (decision !== "skip") {
-        const { summary: changeSummary, changed } = await collectChanges(cwd, rt.activity);
+        const { summary: changeSummary, changed } = await collectChanges(
+          cwd,
+          rt.activity,
+          baseline?.dirtyPaths ?? [],
+          treeChanged,
+        );
         // Commands alone with nothing in git: a commit moved HEAD, no byte on disk
         // changed. The fingerprint cannot see that; the empty diff settles it.
         const commandsOnlyNoChange = rt.activity.files.length === 0 && hasActivity(rt.activity) && !changed;
