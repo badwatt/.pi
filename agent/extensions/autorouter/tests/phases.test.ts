@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   awaitUser,
   createState,
+  correctionIsUnresolved,
   finish,
   handoffToWork,
   markAnswered,
@@ -13,6 +14,7 @@ import {
   recordTask,
   recordToolResult,
   startBossQuestion,
+  startChangeReview,
   startPlan,
   startReview,
   startWork,
@@ -36,6 +38,22 @@ test("the boss hands the task to the worker with the plan attached", () => {
   assert.equal(s.phase, "work");
   assert.equal(s.plan, "fix the parser");
   assert.equal(s.worker?.modelId, "worker");
+});
+
+test("a no-progress correction after change review stays unresolved", () => {
+  const s = createState(2);
+  startWork(s, worker);
+  assert.equal(startChangeReview(s, boss, "reviewed diff"), true);
+  assert.equal(handoffToWork(s, worker, "fix the rejected change"), true);
+  assert.equal(correctionIsUnresolved(s, "tree-a", "tree-a"), true);
+  assert.equal(correctionIsUnresolved(s, "tree-b", "tree-a"), false);
+});
+
+test("ordinary delegation is not marked as a correction", () => {
+  const s = createState(2);
+  startPlan(s, boss);
+  assert.equal(handoffToWork(s, worker, "implement"), true);
+  assert.equal(correctionIsUnresolved(s, "tree-a", "tree-a"), false);
 });
 
 test("only a boss phase may delegate", () => {

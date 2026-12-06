@@ -71,6 +71,9 @@ class Provider(BaseHTTPRequestHandler):
             # Add evidence directly on disk, never in the provider request/tool arguments.
             Path(self.repo, "worker.txt").write_text("WORKER_CHANGE_MARKER\\nTASK_DISK_ONLY_MARKER\\n")
             tool, args = None, None
+        elif model == "fake-boss" and n == 4:
+            # Reject the changes and delegate a correction that makes no progress.
+            tool, args = "delegate_to_worker", {"task": "Correct the reviewed changes and verify them."}
         else:
             tool, args = None, None
 
@@ -115,7 +118,7 @@ def main():
                 "maxRounds": 2,
                 "review": {"onComplex": True, "confidence": 0.7},
             },
-            "ux": {"statusBar": False, "toast": False, "log": False},
+            "ux": {"statusBar": False, "toast": False, "log": True},
         }
         Path(cache, "config.json").write_text(json.dumps(config))
         plugin = Path(temp, "provider.ts")
@@ -173,7 +176,7 @@ def main():
             server.server_close()
             thread.join(timeout=2)
 
-        assert len(Provider.requests) >= 4, f"expected four provider requests; got {len(Provider.requests)}"
+        assert len(Provider.requests) == 5, f"expected a review and one no-op correction attempt; got {len(Provider.requests)} requests"
         assert Provider.requests[0].get("model") == "fake-boss" and Provider.requests[0].get("reasoning_effort") == "low", "boss request did not send its configured effort"
         assert Provider.requests[1].get("model") == "fake-worker" and Provider.requests[1].get("reasoning_effort") == "high", "worker request did not send its configured effort"
         review = Provider.requests[3]
@@ -186,7 +189,9 @@ def main():
         assert "WORKER_CHANGE_MARKER" in review_wire, "boss review request omitted the worker edit"
         assert "CONCURRENT_UNRELATED_MARKER" not in review_wire, "boss review request leaked unrelated concurrent content"
         assert "NESTED_SENSITIVE_MARKER" not in review_wire, "boss review request leaked nested .env content"
-        print("INTEGRATION PASS: fake provider received per-role effort settings; scoped boss review includes disk-only evidence and excludes unrelated and nested .env content")
+        log = err_path.read_text()
+        assert "correction made no verifiable progress; task remains unresolved and was not accepted" in log, "no-op correction was not explicitly reported as unresolved"
+        print("INTEGRATION PASS: review is scoped; a rejected no-op correction stops as unresolved")
 
 
 if __name__ == "__main__":

@@ -52,8 +52,10 @@ import {
   startWork,
   stepsProgress,
   type AutoState,
+  correctionIsUnresolved,
 } from "./phases.js";
 import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { withSystemInstruction } from "./system-prompt.js";
 import { buildUserContext, mapUserNeed, resumeTask } from "./user-input.js";
 import { lastAssistantAborted, lastAssistantError, lastAssistantText } from "./transcript.js";
 import { statusLabel } from "./status.js";
@@ -260,6 +262,24 @@ export default function autorouter(pi: ExtensionAPI): void {
     applyTools(rt.baselineTools);
     await restoreUserModel(ctx);
     updateStatus(ctx);
+  }
+
+  /** Stop a correction that made no verifiable progress instead of accepting it. */
+  async function stopUnresolvedCorrection(ctx: any): Promise<boolean> {
+    if (rt.state.phase !== "work" || !rt.state.correctionPending) return false;
+    const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
+    const baseline = await rt.treeBaseline;
+    const current = await snapshotTree(cwd, baseline?.dirtyPaths ?? []);
+    if (!correctionIsUnresolved(rt.state, current.fingerprint, rt.reviewedTree)) {
+      rt.state.correctionPending = false;
+      return false;
+    }
+
+    const message = "autorouter: correction made no verifiable progress; task remains unresolved and was not accepted";
+    log(message);
+    await finishTask(ctx);
+    ctx?.ui?.notify?.(message, "warning");
+    return true;
   }
 
   /** Resolve a role against its chain, honouring cooldowns. */
@@ -616,30 +636,22 @@ export default function autorouter(pi: ExtensionAPI): void {
   // the request rather than to the run. Pi rebuilds the payload per request, so
   // this appends exactly once each time.
 
+  pi.on("context_with_system", guarded("context_with_system", (event: any) => {
+    if (!rt.config.enabled || rt.state.phase === "idle") return;
+    if (!Array.isArray(event?.messages)) return;
+    const messages = withSystemInstruction(event.messages, phaseInstruction(rt.state));
+    return messages === undefined ? undefined : { messages };
+  }));
+
   pi.on("before_provider_request", guarded("before_provider_request", (event: any, ctx: any) => {
     if (!rt.config.enabled || rt.state.phase === "idle") return;
     const payload = event?.payload;
-    if (!payload || !Array.isArray(payload.messages)) return;
+    if (!payload) return;
 
-    // The instruction first: the phase can change mid-run (delegate), so it is
-    // attached per request rather than per run, and pi rebuilds the payload each
-    // time so it is appended exactly once.
-    const instruction = phaseInstruction(rt.state);
-    const index = instruction ? payload.messages.findIndex((m: any) => m?.role === "system") : -1;
-    const rewritten = index < 0
-      ? payload
-      : (() => {
-          const base = typeof payload.messages[index].content === "string" ? payload.messages[index].content : "";
-          const messages = [...payload.messages];
-          messages[index] = { ...messages[index], content: `${base}\n\n${instruction}` };
-          return { ...payload, messages };
-        })();
-
-    // Then the output limit, in the SAME payload: pi sends the window minus its
-    // own input estimate with no slack, so an under-estimate (an expanded image)
-    // overruns it. `undefined` back means nothing changed.
+    // Pi owns provider-specific serialization. Only adjust the generic request
+    // limit here; role instructions were added to the system context above.
     const usage = ctx?.getContextUsage?.();
-    const capped = capOutputTokens(rewritten, {
+    const capped = capOutputTokens(payload, {
       contextWindow: routedContextWindow(ctx),
       estimatedInput: typeof usage?.tokens === "number" ? usage.tokens : undefined,
       margin: rt.config.routing.outputMarginTokens,
@@ -915,6 +927,8 @@ export default function autorouter(pi: ExtensionAPI): void {
         return;
       }
     }
+
+    if (await stopUnresolvedCorrection(ctx)) return;
 
     // ── Review the changes (no failure involved) ────────────────
     //

@@ -30,6 +30,8 @@ export interface AutoState {
   /** Boss questions the worker has asked this task, and the cap for the task. */
   askedBoss: number;
   maxAskBoss: number;
+  /** A change review was rejected and the boss delegated a correction. */
+  correctionPending: boolean;
   /** True when the worker's last tool result was an error. */
   failedInWork: boolean;
   lastError: string | null;
@@ -84,6 +86,7 @@ export const createState = (
   maxRounds: Math.max(1, Math.floor(maxRounds)),
   askedBoss: 0,
   maxAskBoss: Math.max(0, Math.floor(maxAskBoss)),
+  correctionPending: false,
   failedInWork: false,
   lastError: null,
   task: null,
@@ -207,6 +210,7 @@ export const recordTask = (s: AutoState, task: string): void => {
   // task's plan behind would show its steps to this task's review.
   s.askedBoss = 0;
   s.rounds = 0;
+  s.correctionPending = false;
   setPlan(s, null);
 };
 
@@ -216,8 +220,10 @@ export const recordTask = (s: AutoState, task: string): void => {
  */
 export const handoffToWork = (s: AutoState, worker: RoleModel, task?: string): boolean => {
   if (s.phase !== "plan" && s.phase !== "review") return false;
+  const isCorrection = s.phase === "review" && s.reviewReason === "changes";
   if (task !== undefined) setPlan(s, task);
   startWork(s, worker);
+  s.correctionPending = isCorrection;
   return true;
 };
 
@@ -310,6 +316,14 @@ export const recordToolResult = (s: AutoState, isError: boolean, errorText?: str
   if (isError) s.lastError = errorText ?? "tool error";
 };
 
+/** A rejected correction with no verifiable tree change must not be accepted. */
+export const correctionIsUnresolved = (
+  s: AutoState,
+  currentTree: string | null,
+  reviewedTree: string | null,
+): boolean =>
+  s.correctionPending && (currentTree === null || reviewedTree === null || currentTree === reviewedTree);
+
 /** Should the run hand back to the boss for a review? */
 export const needsReview = (s: AutoState): boolean =>
   s.phase === "work" && s.failedInWork && s.rounds < s.maxRounds;
@@ -321,6 +335,7 @@ export const isBossPhase = (s: AutoState): boolean => s.phase === "plan" || s.ph
 export const finish = (s: AutoState): void => {
   s.phase = "idle";
   s.pendingTask = null;
+  s.correctionPending = false;
   s.failedInWork = false;
   s.lastError = null;
   s.reviewReason = null;

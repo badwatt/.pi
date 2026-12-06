@@ -39,5 +39,9 @@
     "minimax/*",
     "openai-codex/*",
     "opencode-go/*"
-  ]
+  ],
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.55.12",
+    "{\"source\":\"npm:pi-ollama-cloud\",\"scope\":\"user\"}": "0.13.1"
+  }
 }
