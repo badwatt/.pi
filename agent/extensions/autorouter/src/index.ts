@@ -55,7 +55,7 @@ import {
 } from "./phases.js";
 import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
 import { buildUserContext, isContinuation, mapUserNeed } from "./user-input.js";
-import { lastAssistantError, lastAssistantText } from "./transcript.js";
+import { lastAssistantAborted, lastAssistantError, lastAssistantText } from "./transcript.js";
 import { statusLabel } from "./status.js";
 import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type Ledger, type LedgerRole } from "./ledger.js";
 import { rehydrate, roleForPhase, sameRouteState, toRouteState } from "./router.js";
@@ -105,6 +105,11 @@ interface Runtime {
    * window when the catalog declares one. Null until the task's first request.
    */
   routed: { provider: string; id: string; contextWindow?: number } | null;
+  /**
+   * The last run ended on a context overflow. Pi may still recover by itself;
+   * the notice waits for `agent_settled`, which only fires once it has not.
+   */
+  overflowPending: boolean;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -125,6 +130,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     reviewedTree: null,
     ledger: emptyLedger(),
     routed: null,
+    overflowPending: false,
   };
 
   const log = (message: string): void => {
@@ -468,6 +474,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       ? { provider: ctx.model.provider, modelId: ctx.model.id ?? ctx.model.modelId }
       : null);
     rt.state = createState(rt.config.routing.maxRounds, own, rt.config.routing.maxAskBoss ?? 0);
+    rt.overflowPending = false;
     captureBaselineTools();
     updateStatus(ctx);
   }));
@@ -699,6 +706,26 @@ export default function autorouter(pi: ExtensionAPI): void {
   pi.on("agent_end", guarded("agent_end", async (event: any, ctx) => {
     if (!rt.config.enabled) return;
 
+    // Fresh run: unless it ends on an overflow, there is nothing to report.
+    rt.overflowPending = false;
+
+    // Pi is going to retry this run itself — a backoff retry, or a
+    // compact-and-retry after an overflow. Acting here too would queue a second
+    // continuation, bench the model twice, or warn about a session Pi is
+    // already compacting.
+    if (event?.willRetry === true) return;
+
+    // Escape: the run was stopped, not finished. Reviewing — or continuing —
+    // what the user just cancelled is the wrong answer, so park the task and
+    // let a reply resume it.
+    if (lastAssistantAborted((event as any).messages ?? [])) {
+      const parked = rt.state.plan ?? rt.state.task ?? "";
+      log("run aborted — parking the task, no review");
+      if (parked) await parkForUser(ctx, parked);
+      else await finishTask(ctx);
+      return;
+    }
+
     // A provider error on the role model: cool it down, try the next in the
     // same chain once. The task continues where it stopped.
     const failure = lastAssistantError((event as any).messages ?? []);
@@ -711,10 +738,11 @@ export default function autorouter(pi: ExtensionAPI): void {
       // half-closed task. Never bench the model: nothing is broken and no
       // fallback is guaranteed to fit either.
       if (isContextOverflow(failure.message)) {
-        ctx.ui.notify(
-          "autorouter: the session is too long for this model — run /compact or start a new session",
-          "warning",
-        );
+        // Do not warn yet: Pi may still compact and retry this itself, and a
+        // warning that tells the user to /compact while that is happening is
+        // noise. `agent_settled` fires only once Pi has stopped recovering.
+        rt.overflowPending = true;
+        log("context overflow — leaving the recovery to pi");
         return;
       }
       const role = rt.state.phase === "work" ? "worker" : "boss";
@@ -959,6 +987,17 @@ export default function autorouter(pi: ExtensionAPI): void {
 
     // Plan without a delegation, a finished review, a healthy worker: done.
     await finishTask(ctx);
+  }));
+
+  // Pi has stopped working on this run for good: only now is an overflow that
+  // survived recovery worth telling the user about.
+  pi.on("agent_settled", guarded("agent_settled", async (_event: any, ctx: any) => {
+    if (!rt.config.enabled || !rt.overflowPending) return;
+    rt.overflowPending = false;
+    ctx.ui.notify(
+      "autorouter: the session is too long for this model — run /compact or start a new session",
+      "warning",
+    );
   }));
 
   // ── Command ───────────────────────────────────────────────────

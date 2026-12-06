@@ -48,3 +48,19 @@ export function lastAssistantError(messages: unknown[]): { message: string } | n
   }
   return null;
 }
+
+/**
+ * Whether the LAST assistant message ended because the run was aborted.
+ *
+ * Escape reaches `agent_end` as a normal end with no error, so without this the
+ * router would review — or continue — work the user just cancelled.
+ */
+export function lastAssistantAborted(messages: unknown[]): boolean {
+  const list: any[] = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    if (!m || typeof m !== "object" || m.role !== "assistant") continue;
+    return m.stopReason === "aborted";
+  }
+  return false;
+}

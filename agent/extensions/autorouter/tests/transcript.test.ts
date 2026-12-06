@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lastAssistantError, lastAssistantText } from "../src/transcript.ts";
+import { lastAssistantAborted, lastAssistantError, lastAssistantText } from "../src/transcript.ts";
 
 test("an empty or whitespace-only boss message yields no plan", () => {
   // This is the input to the handoff decision: "" must mean "nothing to hand
@@ -44,4 +44,20 @@ test("a provider error is read from the final assistant message only", () => {
     null,
   );
   assert.equal(lastAssistantError([]), null);
+});
+
+test("an aborted run is recognised, so it is not treated as a finished one", () => {
+  assert.equal(lastAssistantAborted([{ role: "assistant", stopReason: "aborted" }]), true);
+  assert.equal(lastAssistantAborted([{ role: "assistant", stopReason: "stop" }]), false);
+  assert.equal(lastAssistantAborted([{ role: "assistant", stopReason: "error", errorMessage: "x" }]), false);
+  // Only the last assistant message decides, and a non-assistant tail is not it.
+  assert.equal(
+    lastAssistantAborted([
+      { role: "assistant", stopReason: "aborted" },
+      { role: "assistant", stopReason: "stop" },
+    ]),
+    false,
+  );
+  assert.equal(lastAssistantAborted([]), false);
+  assert.equal(lastAssistantAborted([{ role: "user", content: "hi" }]), false);
 });
