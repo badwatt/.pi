@@ -62,6 +62,18 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
     deps.updateStatus(ctx);
   };
 
+  const setEnabled = async (enabled: boolean, ctx: any): Promise<void> => {
+    deps.config.enabled = enabled;
+    if (!enabled) await deps.finishTask(ctx);
+    await saveAndApply(ctx);
+    ctx.ui.notify(`autorouter: ${deps.config.enabled ? "on" : "off"}`, "info");
+  };
+
+  pi.registerShortcut("ctrl+shift+a", {
+    description: "Toggle autorouter",
+    handler: async (ctx: any) => setEnabled(!deps.config.enabled, ctx),
+  });
+
   /** Whether the session's catalog knows this model. The alias resolves later. */
   const knownModel = (ctx: any, provider: string, model: string): boolean => {
     if (isPiDefault({ provider, model })) return true;
@@ -171,10 +183,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         return;
       }
       if (arg === "on" || arg === "off") {
-        deps.config.enabled = arg === "on";
-        if (!deps.config.enabled) await deps.finishTask(ctx);
-        await saveAndApply(ctx);
-        ctx.ui.notify(`autorouter: ${deps.config.enabled ? "on" : "off"}`, "info");
+        await setEnabled(arg === "on", ctx);
         return;
       }
       if (arg === "cancel") {
