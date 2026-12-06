@@ -19,7 +19,7 @@ PLUGIN = r'''import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 export default (pi) => {
   const baseUrl = process.env.FAKE_BASE;
-  const model = (id) => ({ type: "chat", id, name: id, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8000, maxTokens: 1000 });
+  const model = (id) => ({ type: "chat", id, name: id, reasoning: true, thinkingLevelMap: { off: null, low: "low", high: "high" }, compat: { supportsReasoningEffort: true, thinkingFormat: "openai" }, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8000, maxTokens: 1000 });
   pi.registerProvider("fake", { name: "Fake", baseUrl, apiKey: "x", api: "openai-completions", models: [model("fake-boss"), model("fake-worker")] });
   pi.registerProvider("fake-judge", {
     name: "Fake Judge", baseUrl, apiKey: "x",
@@ -107,8 +107,8 @@ def main():
         cache.mkdir(parents=True)
         config = {
             "enabled": True,
-            "boss": {"models": [{"provider": "fake", "model": "fake-boss", "priority": 1}]},
-            "worker": {"models": [{"provider": "fake", "model": "fake-worker", "priority": 1}]},
+            "boss": {"models": [{"provider": "fake", "model": "fake-boss", "priority": 1, "thinkingLevel": "low"}]},
+            "worker": {"models": [{"provider": "fake", "model": "fake-worker", "priority": 1, "thinkingLevel": "high"}]},
             "routing": {
                 "classifier": {"mode": "decision", "models": [{"provider": "fake-judge", "model": "mock", "priority": 1}], "timeoutMs": 3000},
                 "minConfidence": 0.5,
@@ -174,6 +174,8 @@ def main():
             thread.join(timeout=2)
 
         assert len(Provider.requests) >= 4, f"expected four provider requests; got {len(Provider.requests)}"
+        assert Provider.requests[0].get("model") == "fake-boss" and Provider.requests[0].get("reasoning_effort") == "low", "boss request did not send its configured effort"
+        assert Provider.requests[1].get("model") == "fake-worker" and Provider.requests[1].get("reasoning_effort") == "high", "worker request did not send its configured effort"
         review = Provider.requests[3]
         assert review.get("model") == "fake-boss", "review was not sent to the configured boss model"
         review_wire = json.dumps(review)
@@ -184,7 +186,7 @@ def main():
         assert "WORKER_CHANGE_MARKER" in review_wire, "boss review request omitted the worker edit"
         assert "CONCURRENT_UNRELATED_MARKER" not in review_wire, "boss review request leaked unrelated concurrent content"
         assert "NESTED_SENSITIVE_MARKER" not in review_wire, "boss review request leaked nested .env content"
-        print("INTEGRATION PASS: configured boss review request includes disk-only diff evidence and excludes unrelated and nested .env content")
+        print("INTEGRATION PASS: fake provider received per-role effort settings; scoped boss review includes disk-only evidence and excludes unrelated and nested .env content")
 
 
 if __name__ == "__main__":

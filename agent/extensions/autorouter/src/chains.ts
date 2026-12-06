@@ -26,6 +26,9 @@ export const COOLDOWN_MAX_MS = 6 * 60 * 60_000;
  */
 export const BILLING_COOLDOWN_MS = COOLDOWN_MAX_MS;
 
+const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const isThinkingLevel = (value: unknown): boolean => typeof value === "string" && THINKING_LEVELS.has(value);
+
 export const modelKey = (provider: string, model: string): string => `${provider}/${model}`;
 
 export function isCooling(
@@ -178,7 +181,13 @@ export function resolveChain(models: ModelRef[] | undefined, deps: ChainDeps): R
     if (deps.skip === key) continue;
     if (isCooling(deps.cooldowns, ref.provider, ref.model, deps.now)) continue;
     try {
-      if (deps.find(ref.provider, ref.model)) out.push({ provider: ref.provider, modelId: ref.model });
+      if (deps.find(ref.provider, ref.model)) {
+        out.push({
+          provider: ref.provider,
+          modelId: ref.model,
+          ...(isThinkingLevel(ref.thinkingLevel) ? { thinkingLevel: ref.thinkingLevel } : {}),
+        });
+      }
     } catch {
       // A throwing registry must not take the chain down; try the next one.
     }

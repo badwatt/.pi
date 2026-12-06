@@ -18,6 +18,12 @@ test("the alias expands to the configured default, keeping its priority", () => 
   ]);
 });
 
+test("alias expansion preserves a per-entry effort override", () => {
+  assert.deepEqual(expandPiDefault([{ ...alias, thinkingLevel: "high" }], defaults), [
+    { provider: defaults.provider, model: defaults.model, priority: 1, thinkingLevel: "high" },
+  ]);
+});
+
 test("an unresolvable alias is dropped, never guessed", () => {
   assert.deepEqual(expandPiDefault([alias], null), []);
   // The rest of the chain must survive it.

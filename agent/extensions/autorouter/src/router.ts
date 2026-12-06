@@ -25,7 +25,8 @@ export const roleForPhase = (phase: Phase): "worker" | "boss" =>
   phase === "plan" || phase === "review" ? "boss" : "worker";
 
 const sameModel = (a: RoleModel | null, b: RoleModel | null | undefined): boolean =>
-  !a && !b ? true : !!a && !!b && a.provider === b.provider && a.modelId === b.modelId;
+  !a && !b ? true : !!a && !!b && a.provider === b.provider && a.modelId === b.modelId &&
+    a.thinkingLevel === b.thinkingLevel;
 
 const sameText = (a: string | null, b: string | null | undefined): boolean => (a ?? null) === (b ?? null);
 

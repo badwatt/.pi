@@ -60,6 +60,7 @@ import { statusLabel } from "./status.js";
 import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type Ledger, type LedgerRole } from "./ledger.js";
 import { rehydrate, roleForPhase, sameRouteState, toRouteState } from "./router.js";
 import { expandPiDefault, type PiDefaults } from "./pi-default.js";
+import { effectiveThinkingLevel } from "./effort.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RoleModel } from "./types.js";
 
 /** Tools a boss phase must never have: the worker's write path. */
@@ -351,10 +352,11 @@ export default function autorouter(pi: ExtensionAPI): void {
         noteSwitch(rt.ledger);
       }
     }
+    const thinkingLevel = effectiveThinkingLevel(request?.thinkingLevel, ref.thinkingLevel, model);
     const state = toRouteState(rt.state);
     return sameRouteState(state, request?.state)
-      ? { model, thinkingLevel: request?.thinkingLevel }
-      : { model, thinkingLevel: request?.thinkingLevel, state };
+      ? { model, thinkingLevel }
+      : { model, thinkingLevel, state };
   }
 
   /** A compact one-line tag of the live routing state, for the [autorouter] log. */
@@ -380,7 +382,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       if (!worker) throw new Error("autorouter: no worker model for a direct request");
       const model = registry(ctx)?.find?.(worker.provider, worker.modelId);
       if (!model) throw new Error(`autorouter: ${worker.provider}/${worker.modelId} is not in the catalog`);
-      return { model, thinkingLevel: request?.thinkingLevel };
+      return { model, thinkingLevel: effectiveThinkingLevel(request?.thinkingLevel, worker.thinkingLevel, model) };
     }
 
     // A restart or a compaction: the branch remembers a task the live state lost.
@@ -404,8 +406,15 @@ export default function autorouter(pi: ExtensionAPI): void {
       }
       // No failover: keep the model pi just tried, so its own compact-and-retry
       // after a context overflow keeps the same model and prompt cache.
+      const active = role === "worker" ? rt.state.worker : rt.state.boss;
       const same = failed
-        ? { provider: failed.provider, modelId: failed.id }
+        ? {
+            provider: failed.provider,
+            modelId: failed.id,
+            ...(active?.provider === failed.provider && active.modelId === failed.id && active.thinkingLevel
+              ? { thinkingLevel: active.thinkingLevel }
+              : {}),
+          }
         : registryRole(request?.previous?.model);
       if (same) {
         log("route retry → same model");
@@ -1068,6 +1077,9 @@ export default function autorouter(pi: ExtensionAPI): void {
     },
     get ledger() {
       return rt.ledger;
+    },
+    get piDefaults() {
+      return rt.piDefaults;
     },
     registry,
     updateStatus,

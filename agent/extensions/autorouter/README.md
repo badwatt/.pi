@@ -36,6 +36,19 @@ The phase travels as router state on the session branch, so it survives compacti
 
 If `autorouter/auto` is not selectable (a pi without virtual models), the router logs once and falls back to switching the physical model itself — the pre-migration behaviour.
 
+## Per-model reasoning effort
+
+Each boss or worker chain entry can set its own Pi thinking level. The same physical model can therefore use a different level in each role, and every failover entry carries its own setting:
+
+```json
+{
+  "boss": { "models": [{ "provider": "openai", "model": "gpt-5", "priority": 1, "thinkingLevel": "high" }] },
+  "worker": { "models": [{ "provider": "openai", "model": "gpt-5", "priority": 1, "thinkingLevel": "low" }] }
+}
+```
+
+In `/autorouter`, select a boss/worker entry and press `e` to cycle through `inherit` and levels the selected model's catalog metadata supports. The `pi/defaultModel` alias uses the currently configured physical default's capabilities while keeping the alias in the saved chain; if that default cannot be resolved, `e` can still clear an existing override to `inherit`. A missing `thinkingLevel` preserves Pi's existing request-level choice; older configuration files need no migration. If a hand-edited/stale level is no longer supported, autorouter falls back to that inherited choice, and Pi applies the physical model's own mapping.
+
 ## Configuration
 
 `~/.cache/.pi/autorouter/config.json` (or `<cwd>/.pi/autorouter.json`, which wins). `$XDG_CACHE_HOME` is honoured when set. The pre-change location `~/.pi/agent/autorouter.json` is still read as a fallback, and the next save writes the new path.
@@ -90,6 +103,7 @@ autorouter — configuration
 | `Ctrl+j` / `Ctrl+k` | next / previous row |
 | `Ctrl+l` or `Enter` | open the section, confirm, add the picked model |
 | `Ctrl+h` | back to the sections |
+| `e` | cycle selected chain entry's effort through inherit and catalog-supported levels |
 | `x` | remove the selected chain entry |
 | `J` / `K` | move the selected entry down / up (priority follows position) |
 | `+` / `-` | adjust min confidence (0.05) and max rounds (1) |

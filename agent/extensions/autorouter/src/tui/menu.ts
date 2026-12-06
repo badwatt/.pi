@@ -15,6 +15,7 @@ import { bindMatches, isCancelKey, menuKey } from "./keys.js";
 import {
   SECTIONS,
   addRef,
+  cycleThinkingLevel,
   moveRef,
   removeRef,
   sectionRows,
@@ -123,7 +124,18 @@ export class ConfigMenu extends Container implements Focusable {
   }
 
   private rows(): string[] {
-    return sectionRows(this.section.id, this.config);
+    return sectionRows(this.section.id, this.config, this.models);
+  }
+
+  private cycleCurrentEffort(): void {
+    const section = this.section.id;
+    if ((section !== "boss" && section !== "worker") || this.itemIndex === 0) return;
+    const index = this.itemIndex - 1;
+    const ref = this.config[section].models[index];
+    if (!ref) return;
+    const model = this.models.find((candidate) => candidate.provider === ref.provider && candidate.id === ref.model);
+    this.config[section].models[index] = cycleThinkingLevel(ref, model);
+    this.rebuild();
   }
 
   // ── Input ────────────────────────────────────────────────────
@@ -155,6 +167,10 @@ export class ConfigMenu extends Container implements Focusable {
       } else {
         this.onCancel();
       }
+      return;
+    }
+    if (this.focus === "items" && data.toLowerCase() === "e") {
+      this.cycleCurrentEffort();
       return;
     }
     const key = this.resolveKey(data);
@@ -431,7 +447,7 @@ export class ConfigMenu extends Container implements Focusable {
     this.addChild(new Spacer(1));
     this.addChild(
       new Text(
-        this.theme.muted("Ctrl+j/k move · Ctrl+l confirm · Ctrl+h back · x remove · J/K reorder · +/- adjust"),
+        this.theme.muted("Ctrl+j/k move · Ctrl+l confirm · e effort · x remove · J/K reorder · +/- adjust"),
         0,
         0,
       ),

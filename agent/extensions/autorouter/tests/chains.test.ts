@@ -30,6 +30,16 @@ test("chains resolve by priority, skipping models pi does not know", () => {
   assert.deepEqual(found.map((r) => r.modelId), ["three", "one"]);
 });
 
+test("same physical identity can resolve with different role-specific effort", () => {
+  const model = { provider: "a", model: "shared", priority: 1 };
+  const resolve = (thinkingLevel: "low" | "high") => resolveChain(
+    [{ ...model, thinkingLevel }],
+    { find: () => ({}), now: 0 },
+  )[0];
+  assert.deepEqual(resolve("low"), { provider: "a", modelId: "shared", thinkingLevel: "low" });
+  assert.deepEqual(resolve("high"), { provider: "a", modelId: "shared", thinkingLevel: "high" });
+});
+
 test("a cooled model leaves the rotation until it expires", () => {
   const cooldowns = new Map();
   markFailed(cooldowns, "a", "one", 1_000, "429");
@@ -51,6 +61,18 @@ test("nextInChain skips the model that just failed", () => {
   assert.equal(firstInChain(chain, deps)?.modelId, "two");
   assert.equal(nextInChain(chain, "a/two", deps)?.modelId, "three");
   assert.equal(nextInChain(chain, "a/two", deps)?.provider, "b");
+});
+
+test("failover selects the fallback entry together with that entry's effort", () => {
+  const models = [
+    { provider: "fake", model: "primary", priority: 1, thinkingLevel: "high" as const },
+    { provider: "fake", model: "fallback", priority: 2, thinkingLevel: "low" as const },
+  ];
+  assert.deepEqual(nextInChain(models, "fake/primary", { find: () => ({}), now: 0 }), {
+    provider: "fake",
+    modelId: "fallback",
+    thinkingLevel: "low",
+  });
 });
 
 test("failover signatures are read from provider text, not assumed", () => {

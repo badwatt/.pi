@@ -43,7 +43,7 @@ export function expandPiDefault(refs: ModelRef[] | undefined, defaults: PiDefaul
   for (const ref of refs) {
     const resolved: ModelRef | null = isPiDefault(ref)
       ? defaults
-        ? { provider: defaults.provider, model: defaults.model, priority: ref.priority }
+        ? { ...ref, provider: defaults.provider, model: defaults.model }
         : null
       : ref;
     if (!resolved) continue;

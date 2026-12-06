@@ -9,10 +9,11 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { saveConfig } from "./config.js";
-import { isPiDefault, PI_DEFAULT } from "./pi-default.js";
+import { isPiDefault, PI_DEFAULT, type PiDefaults } from "./pi-default.js";
 import { describeState } from "./status.js";
 import { formatLedger, type Ledger } from "./ledger.js";
 import { createConfigMenu } from "./tui/menu.js";
+import { promoteRef } from "./tui/menu-model.js";
 import { sharedModels, unresolvedModels } from "./validate.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel } from "./types.js";
 import type { AutoState } from "./phases.js";
@@ -28,6 +29,7 @@ export interface CommandDeps {
   set log(on: boolean);
   get state(): AutoState;
   get ledger(): Ledger;
+  get piDefaults(): PiDefaults | null;
   registry(ctx: any): ModelRegistryLike | undefined;
   updateStatus(ctx: any): void;
   finishTask(ctx: any): Promise<void>;
@@ -85,10 +87,24 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         return [];
       }
     })();
-    // The alias is not a catalog model, so it is offered explicitly — otherwise
-    // `pi/defaultModel` could be typed but never picked.
+    // The alias stays a distinct chain entry, but its effort choices come from
+    // the physical Pi default model currently configured in this session.
+    const defaultModel: RegistryModel | undefined = (() => {
+      try {
+        return deps.piDefaults ? reg?.find?.(deps.piDefaults.provider, deps.piDefaults.model) : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
     const models: RegistryModel[] = [
-      { provider: PI_DEFAULT.provider, id: PI_DEFAULT.model },
+      {
+        provider: PI_DEFAULT.provider,
+        id: PI_DEFAULT.model,
+        ...(defaultModel ? {
+          reasoning: defaultModel.reasoning,
+          thinkingLevelMap: defaultModel.thinkingLevelMap,
+        } : {}),
+      },
       ...available,
     ];
     const classifiers: ClassifierModel[] = await (async () => {
@@ -185,9 +201,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
           ctx.ui.notify(`autorouter: ${provider}/${model} is not a model this session can use`, "warning");
           return;
         }
-        const entry = { provider, model, priority: 1 };
-        const models = deps.config[arg].models.filter((m) => m.provider !== provider || m.model !== model);
-        deps.config[arg].models = [entry, ...models.map((m, i) => ({ ...m, priority: i + 2 }))];
+        deps.config[arg].models = promoteRef(deps.config[arg].models, provider, model);
         await saveAndApply(ctx);
         ctx.ui.notify(`autorouter: ${arg} chain starts with ${provider}/${model}`, "info");
         return;

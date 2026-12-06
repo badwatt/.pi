@@ -5,7 +5,9 @@ import {
   ADD_ROW,
   SECTIONS,
   addRef,
+  cycleThinkingLevel,
   moveRef,
+  promoteRef,
   removeRef,
   sectionRows,
   sectionSummary,
@@ -27,7 +29,7 @@ test("every section renders rows, and the chains always start with the add row",
 test("rows reflect the edited config", () => {
   const c = cfg();
   c.worker.models = [{ provider: "p", model: "w1", priority: 1 }];
-  assert.deepEqual(sectionRows("worker", c), [ADD_ROW, "1. p/w1"]);
+  assert.deepEqual(sectionRows("worker", c), [ADD_ROW, "1. p/w1 · effort inherit"]);
   assert.equal(sectionSummary("worker", c), "1");
   c.ux.log = true;
   assert.match(sectionRows("ux", c)[2]!, /on$/);
@@ -58,8 +60,56 @@ test("removing and reordering keep priority equal to position", () => {
   assert.equal(removeRef(refs, 9), refs);
 });
 
+test("effort cycles through inherit and only levels supported by that model", () => {
+  const model = { provider: "p", id: "m", reasoning: true, thinkingLevelMap: { off: null, xhigh: "xhigh" } };
+  const ref = { provider: "p", model: "m", priority: 1 };
+  const first = cycleThinkingLevel(ref, model);
+  assert.equal(first.thinkingLevel, "minimal");
+  const next = cycleThinkingLevel(first, model);
+  assert.equal(next.thinkingLevel, "low");
+  assert.equal(cycleThinkingLevel(next, model).thinkingLevel, "medium");
+  const unsupported = cycleThinkingLevel({ ...ref, thinkingLevel: "max" }, model);
+  assert.equal(unsupported.thinkingLevel, undefined);
+  assert.equal(cycleThinkingLevel(ref, undefined), ref);
+});
+
+test("the pi default alias uses resolved physical model capabilities without changing its identity", () => {
+  const c = cfg();
+  c.boss.models = [{ provider: "pi", model: "defaultModel", priority: 1 }];
+  const aliasModel = { provider: "pi", id: "defaultModel", reasoning: true, thinkingLevelMap: { off: null, high: "high" } };
+  assert.deepEqual(sectionRows("boss", c, [aliasModel]), [ADD_ROW, "1. pi/defaultModel · effort inherit"]);
+  let aliasRef = c.boss.models[0]!;
+  for (let index = 0; index < 4; index++) aliasRef = cycleThinkingLevel(aliasRef, aliasModel);
+  assert.equal(aliasRef.thinkingLevel, "high");
+  assert.equal(c.boss.models[0]!.provider, "pi");
+  assert.equal(c.boss.models[0]!.model, "defaultModel");
+});
+
+test("an unresolved alias offers no explicit levels but can clear its old override", () => {
+  const alias = { provider: "pi", model: "defaultModel", priority: 1 };
+  assert.equal(cycleThinkingLevel(alias, undefined), alias);
+  const configured = { ...alias, thinkingLevel: "high" as const };
+  assert.deepEqual(cycleThinkingLevel(configured, undefined), alias);
+});
+
+test("promotion preserves an existing entry's effort and renumbers the chain", () => {
+  const refs = [
+    { provider: "fake", model: "one", priority: 1 },
+    { provider: "fake", model: "two", priority: 2, thinkingLevel: "high" as const },
+  ];
+  assert.deepEqual(promoteRef(refs, "fake", "two"), [
+    { provider: "fake", model: "two", priority: 1, thinkingLevel: "high" },
+    { provider: "fake", model: "one", priority: 2 },
+  ]);
+  assert.deepEqual(promoteRef(refs, "fake", "new"), [
+    { provider: "fake", model: "new", priority: 1 },
+    { provider: "fake", model: "one", priority: 2 },
+    { provider: "fake", model: "two", priority: 3, thinkingLevel: "high" },
+  ]);
+});
+
 test("a model id that already carries its provider is not doubled", () => {
   const c = cfg();
   c.worker.models = [{ provider: "openrouter", model: "openrouter/auto-beta", priority: 1 }];
-  assert.deepEqual(sectionRows("worker", c), [ADD_ROW, "1. openrouter/auto-beta"]);
+  assert.deepEqual(sectionRows("worker", c), [ADD_ROW, "1. openrouter/auto-beta · effort inherit"]);
 });

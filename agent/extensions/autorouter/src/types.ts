@@ -10,16 +10,21 @@ export type Phase = "idle" | "plan" | "work" | "review";
 /** What the classifier decided for this user turn. */
 export type Effort = "direct" | "plan";
 
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface ModelRef {
   provider: string;
   model: string;
   priority: number;
+  /** Optional per-entry override; omitted entries inherit Pi's selected level. */
+  thinkingLevel?: ThinkingLevel;
 }
 
 /** A resolved model that can drive the session. */
 export interface RoleModel {
   provider: string;
   modelId: string;
+  thinkingLevel?: ThinkingLevel;
 }
 
 export interface ClassifierConfig {
@@ -86,6 +91,8 @@ export interface RegistryModel {
   id: string;
   api?: string;
   baseUrl?: string;
+  reasoning?: boolean;
+  thinkingLevelMap?: Record<string, string | null>;
 }
 
 export interface ModelRegistryLike {
