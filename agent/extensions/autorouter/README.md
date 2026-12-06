@@ -100,16 +100,16 @@ autorouter — configuration
 
 | Key | Action |
 |---|---|
-| `Ctrl+j` / `Ctrl+k` | next / previous row |
-| `Ctrl+l` or `Enter` | open the section, confirm, add the picked model |
-| `Ctrl+h` | back to the sections |
+| `h` / `j` / `k` / `l` | move left / down / up / open; arrows and Ctrl+h/j/k/l are aliases |
+| `Enter` | open or activate the selected row; add the selected model in the picker |
+| `d` | delete the selected chain entry |
 | `e` | cycle selected chain entry's effort through inherit and catalog-supported levels |
-| `x` | remove the selected chain entry |
 | `J` / `K` | move the selected entry down / up (priority follows position) |
-| `+` / `-` | adjust min confidence (0.05) and max rounds (1) |
 | `Esc` | back one level; at the section list it closes without writing |
 
-Arrow keys are aliases for the four `Ctrl` movements. Everything edits a working copy: only `💾 Save & exit` writes the file. Adding a model opens a filterable list of the models the session can actually use.
+In the model picker, ordinary letters—including `h/j/k/l`—type into the filter; use the arrow keys to move through results, Enter to add, Backspace to edit the filter, and Esc to return. Routing values can still be adjusted with Enter and the existing decrement key.
+
+Arrow keys remain movement aliases. Everything edits a working copy: only `💾 Save & exit` writes the file. Adding a model opens a filterable list of the models the session can actually use.
 
 Other subcommands:
 

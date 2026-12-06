@@ -1,10 +1,9 @@
 /**
  * autorouter — menu keys (pure).
  *
- * The menu is driven by Ctrl+h/j/k/l (vim style), with the arrow keys and
- * Enter as aliases so a non-vim user is never stuck. `\r` is Enter and `\n` is
- * Ctrl+j: in raw mode they are distinct, which is what lets Enter confirm while
- * Ctrl+j navigates.
+ * The menu is driven by h/j/k/l (vim style), with Ctrl+h/j/k/l and arrows as
+ * aliases. In text-input contexts the plain letters are left for typing. `\r`
+ * is Enter and `\n` is Ctrl+j: in raw mode they are distinct.
  */
 
 export type MenuKey =
@@ -20,22 +19,25 @@ export type MenuKey =
   | "decrement"
   | "none";
 
-const UP = "\x1b[A";
-const DOWN = "\x1b[B";
-const RIGHT = "\x1b[C";
-const LEFT = "\x1b[D";
+const CONTROL_KEYS: ReadonlyMap<string, MenuKey> = new Map([
+  ["\x0b", "up"], ["\x1b[A", "up"],
+  ["\n", "down"], ["\x1b[B", "down"],
+  ["\x0c", "right"], ["\x1b[C", "right"],
+  ["\x08", "left"], ["\x7f", "left"], ["\x1b[D", "left"],
+]);
+const VIM_KEYS: ReadonlyMap<string, MenuKey> = new Map([
+  ["k", "up"], ["j", "down"], ["l", "right"], ["h", "left"],
+]);
 
-export function menuKey(data: string): MenuKey {
-  if (data === "\x0b" || data === UP) return "up"; // Ctrl+k
-  if (data === "\n" || data === DOWN) return "down"; // Ctrl+j
-  if (data === "\x0c" || data === RIGHT) return "right"; // Ctrl+l
-  if (data === "\x08" || data === "\x7f" || data === LEFT) return "left"; // Ctrl+h
+export function menuKey(data: string, textInput = false): MenuKey {
+  const movement = CONTROL_KEYS.get(data) ?? (textInput ? undefined : VIM_KEYS.get(data));
+  if (movement) return movement;
   if (data === "\r") return "confirm"; // Enter
-  if (data === "x") return "remove";
-  if (data === "K") return "reorderUp";
-  if (data === "J") return "reorderDown";
-  if (data === "+" || data === "=") return "increment";
-  if (data === "-" || data === "_") return "decrement";
+  if (!textInput && data === "d") return "remove";
+  if (!textInput && data === "K") return "reorderUp";
+  if (!textInput && data === "J") return "reorderDown";
+  if (!textInput && (data === "+" || data === "=")) return "increment";
+  if (!textInput && (data === "-" || data === "_")) return "decrement";
   return "none";
 }
 

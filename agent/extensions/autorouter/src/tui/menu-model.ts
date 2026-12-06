@@ -71,8 +71,8 @@ export function sectionRows(section: Section, config: AutoConfig, catalog: Regis
       })];
     case "routing":
       return [
-        `min confidence   ${config.routing.minConfidence.toFixed(2)}   (+/-)`,
-        `max rounds       ${config.routing.maxRounds}   (+/-)`,
+        `min confidence   ${config.routing.minConfidence.toFixed(2)}`,
+        `max rounds       ${config.routing.maxRounds}`,
       ];
     case "classifier":
       return [

@@ -26,6 +26,12 @@ test("every section renders rows, and the chains always start with the add row",
   assert.equal(sectionRows("classifier", c)[1], ADD_CLASSIFIER_ROW);
 });
 
+test("routing rows omit the +/- hint while retaining the adjustable values", () => {
+  const rows = sectionRows("routing", cfg());
+  assert.deepEqual(rows, ["min confidence   0.50", "max rounds       2"]);
+  assert.ok(rows.every((row) => !row.includes("+/-")));
+});
+
 test("rows reflect the edited config", () => {
   const c = cfg();
   c.worker.models = [{ provider: "p", model: "w1", priority: 1 }];

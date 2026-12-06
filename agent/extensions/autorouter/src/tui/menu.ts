@@ -2,8 +2,8 @@
  * autorouter — configuration menu.
  *
  * `/autorouter` opens this. Two panes: sections on the left, the selected
- * section's items on the right. Ctrl+h/j/k/l move (left/down/up/right), Enter
- * or Ctrl+l enters, Ctrl+h goes back to the sections.
+ * section's items on the right. h/j/k/l move (left/down/up/right); arrows,
+ * Ctrl+h/j/k/l and Enter are aliases.
  *
  * Everything it edits is a working copy: `Save & exit` hands it back, anything
  * else leaves the file untouched.
@@ -114,9 +114,10 @@ export class ConfigMenu extends Container implements Focusable {
   }
 
   /** Raw sequence first, then the host's own bindings as aliases. */
-  private resolveKey(data: string): ReturnType<typeof menuKey> {
-    const direct = menuKey(data);
+  private resolveKey(data: string, textInput = false): ReturnType<typeof menuKey> {
+    const direct = menuKey(data, textInput);
     if (direct !== "none") return direct;
+    if (textInput && data.length === 1 && data >= " ") return "none";
     if (this.matches(data, "tui.select.up")) return "up";
     if (this.matches(data, "tui.select.down")) return "down";
     if (this.matches(data, "tui.select.confirm")) return "confirm";
@@ -221,7 +222,7 @@ export class ConfigMenu extends Container implements Focusable {
     }
   }
 
-  /** Enter / Ctrl+l on the focused row. */
+  /** Enter or the right-navigation key on the focused row. */
   private activate(): void {
     const section = this.section.id;
     const row = this.itemIndex;
@@ -230,7 +231,7 @@ export class ConfigMenu extends Container implements Focusable {
         this.openPicker("chat");
         return;
       }
-      // A model row: Enter opens nothing by itself; J/K reorder, x removes.
+      // A model row: Enter opens nothing by itself; J/K reorder, d removes.
       return;
     }
     if (section === "classifier") {
@@ -346,7 +347,7 @@ export class ConfigMenu extends Container implements Focusable {
       this.rebuild();
       return;
     }
-    const key = this.resolveKey(data);
+    const key = this.resolveKey(data, true);
     if (key === "confirm" || key === "right") {
       this.confirmPick();
       return;
@@ -413,6 +414,22 @@ export class ConfigMenu extends Container implements Focusable {
     this.tui.requestRender?.();
   }
 
+  private itemHint(): string {
+    const section = this.section.id;
+    if (section === "boss" || section === "worker") {
+      return this.itemIndex === 0
+        ? "j/k move · l/Enter add model · h back"
+        : "j/k move · d delete · J/K reorder · e effort · h back";
+    }
+    if (section === "classifier") {
+      if (this.itemIndex === 0) return "j/k move · l/Enter toggle · h back";
+      if (this.itemIndex === 1) return "j/k move · l/Enter add classifier · h back";
+      return "j/k move · d delete · J/K reorder · h back";
+    }
+    if (section === "routing") return "j/k move · Enter adjust · h back";
+    return "j/k move · Enter toggle · h back";
+  }
+
   private renderMenu(): void {
     this.addChild(new Text(this.theme.title("autorouter — configuration"), 0, 0));
     this.addChild(new Spacer(1));
@@ -428,7 +445,7 @@ export class ConfigMenu extends Container implements Focusable {
         this.addChild(new Text(i === this.sectionIndex ? this.theme.accent(text) : text, 0, 0));
       }
       this.addChild(new Spacer(1));
-      this.addChild(new Text(this.theme.muted("Ctrl+j/k move · Ctrl+l open · Esc cancel"), 0, 0));
+      this.addChild(new Text(this.theme.muted("j/k move · l or Enter open · Esc cancel"), 0, 0));
       return;
     }
 
@@ -445,13 +462,7 @@ export class ConfigMenu extends Container implements Focusable {
       this.addChild(new Text(this.theme.muted(`  (${this.itemIndex + 1}/${rows.length})`), 0, 0));
     }
     this.addChild(new Spacer(1));
-    this.addChild(
-      new Text(
-        this.theme.muted("Ctrl+j/k move · Ctrl+l confirm · e effort · x remove · J/K reorder · +/- adjust"),
-        0,
-        0,
-      ),
-    );
+    this.addChild(new Text(this.theme.muted(this.itemHint()), 0, 0));
   }
 
   private renderPicker(): void {
@@ -479,7 +490,7 @@ export class ConfigMenu extends Container implements Focusable {
     }
 
     this.addChild(new Spacer(1));
-    this.addChild(new Text(this.theme.muted("Type to filter · Ctrl+j/k move · Enter add · Esc back"), 0, 0));
+    this.addChild(new Text(this.theme.muted("Type to filter · ↑/↓ move · Enter add · Backspace edit · Esc back"), 0, 0));
   }
 }
 

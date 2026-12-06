@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bindMatches, isCancelKey, menuKey } from "../src/tui/keys.ts";
 
-test("Ctrl+hjkl drive the menu", () => {
+test("hjkl and Ctrl+hjkl drive navigation", () => {
+  assert.equal(menuKey("k"), "up");
+  assert.equal(menuKey("j"), "down");
+  assert.equal(menuKey("l"), "right");
+  assert.equal(menuKey("h"), "left");
   assert.equal(menuKey("\x0b"), "up"); // Ctrl+k
   assert.equal(menuKey("\n"), "down"); // Ctrl+j
-  assert.equal(menuKey("\x0c"), "right"); // Ctrl+l
+  assert.equal(menuKey("\x0c"), "right"); // Ctrl+l (raw terminal form)
   assert.equal(menuKey("\x08"), "left"); // Ctrl+h
 });
 
@@ -18,12 +22,16 @@ test("arrows and Enter stay as aliases", () => {
   assert.equal(menuKey("\x7f"), "left"); // backspace, when there is no text field
 });
 
-test("editing keys are distinct from movement", () => {
-  assert.equal(menuKey("x"), "remove");
+test("editing keys stay distinct, and picker text preserves letters", () => {
+  assert.equal(menuKey("d"), "remove");
+  assert.equal(menuKey("x"), "none");
   assert.equal(menuKey("J"), "reorderDown");
   assert.equal(menuKey("K"), "reorderUp");
   assert.equal(menuKey("+"), "increment");
   assert.equal(menuKey("-"), "decrement");
+  for (const letter of ["h", "j", "k", "l", "d", "J", "K"]) assert.equal(menuKey(letter, true), "none");
+  for (const symbol of ["+", "-", "="]) assert.equal(menuKey(symbol, true), "none");
+  assert.equal(menuKey("\x0c", true), "right");
   assert.equal(menuKey("z"), "none");
 });
 
