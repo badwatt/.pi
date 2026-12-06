@@ -536,7 +536,6 @@ export default function autorouter(pi: ExtensionAPI): void {
         // answering a question replan the whole task from scratch.
         rt.state.plan = resumeTask(pending, event.prompt);
         rt.state.pendingTask = null;
-        rt.state.askedBoss = 0;
         startWork(rt.state, worker);
         rt.retryQueued = false;
         rt.autoHandoffDone = false;

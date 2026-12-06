@@ -18,6 +18,8 @@ export interface RouteState {
   task: string | null;
   plan: string | null;
   rounds: number;
+  /** Optional for snapshots written before the ask_boss counter was added. */
+  askedBoss?: number;
 }
 
 /** Which role drives a request in this phase. */
@@ -38,6 +40,7 @@ export const toRouteState = (state: AutoState): RouteState => ({
   task: state.task,
   plan: state.plan,
   rounds: state.rounds,
+  askedBoss: state.askedBoss,
 });
 
 /** Field-by-field equality, so a new object is returned only when something moved. */
@@ -46,6 +49,7 @@ export function sameRouteState(a: RouteState, b: RouteState | undefined | null):
   return (
     a.phase === b.phase &&
     a.rounds === b.rounds &&
+    (a.askedBoss ?? 0) === (b.askedBoss ?? 0) &&
     sameText(a.task, b.task) &&
     sameText(a.plan, b.plan) &&
     sameModel(a.worker, b.worker) &&
@@ -71,5 +75,6 @@ export function rehydrate(state: AutoState, saved: RouteState | undefined | null
   state.task = saved.task ?? null;
   state.plan = saved.plan ?? null;
   state.rounds = typeof saved.rounds === "number" ? saved.rounds : 0;
+  state.askedBoss = typeof saved.askedBoss === "number" ? saved.askedBoss : 0;
   return true;
 }

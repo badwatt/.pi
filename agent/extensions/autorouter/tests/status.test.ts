@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { statusLabel } from "../src/status.ts";
-import { createState, handoffToWork, recordDoneSteps, startPlan, startReview, startWork } from "../src/phases.ts";
+import { describeState, statusLabel } from "../src/status.ts";
+import { createState, finish, handoffToWork, recordDoneSteps, recordTask, startBossQuestion, startChangeReview, startPlan, startReview, startWork } from "../src/phases.ts";
 
 const boss = { provider: "p", modelId: "p/boss" };
 const worker = { provider: "p", modelId: "p/worker" };
@@ -20,6 +20,25 @@ test("planning and review name the boss, with the round count", () => {
   s.failedInWork = true;
   startReview(s, boss);
   assert.equal(statusLabel(s, true), "[🧐 review 1/2 · boss]");
+});
+
+test("status separates worker consultations from automatic reviews and resets per task", () => {
+  const s = createState(2, null, 2);
+  startWork(s, worker);
+  assert.equal(startBossQuestion(s, boss, "which option?"), true);
+  assert.match(describeState(s), /rounds=0\/2 ask_boss=1\/2 automatic_reviews=0/);
+
+  const review = createState(2, null, 2);
+  startWork(review, worker);
+  assert.equal(startChangeReview(review, boss, "changed files"), true);
+  assert.match(describeState(review), /rounds=1\/2 ask_boss=0\/2 automatic_reviews=1/);
+  finish(review);
+  assert.match(describeState(review), /automatic_reviews=1/);
+  recordTask(review, "next task");
+  assert.match(describeState(review), /rounds=0\/2 ask_boss=0\/2 automatic_reviews=0/);
+
+  const disabled = createState(2);
+  assert.match(describeState(disabled), /ask_boss=disabled automatic_reviews=0/);
 });
 
 test("a work phase without steps has no counter", () => {

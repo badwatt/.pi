@@ -206,6 +206,7 @@ export const recordTask = (s: AutoState, task: string): void => {
   // A new task gets a fresh question budget and no plan: leaving the previous
   // task's plan behind would show its steps to this task's review.
   s.askedBoss = 0;
+  s.rounds = 0;
   setPlan(s, null);
 };
 

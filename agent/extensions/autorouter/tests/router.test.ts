@@ -29,6 +29,7 @@ test("the branch snapshot mirrors the live phase and models", () => {
     task: "fix the bug",
     plan: "step 1",
     rounds: 1,
+    askedBoss: 0,
   });
 });
 
@@ -44,6 +45,21 @@ const snapshot = (over: Partial<RouteState> = {}): RouteState => ({
 
 test("a snapshot that did not move is reported the same", () => {
   assert.equal(sameRouteState(snapshot(), snapshot()), true);
+});
+
+test("task question counts survive a branch snapshot and rehydrate", () => {
+  const saved = snapshot({ askedBoss: 1, rounds: 2 });
+  assert.equal(sameRouteState(snapshot(), saved), false);
+  const state = createState(2, null, 3);
+  assert.equal(rehydrate(state, saved), true);
+  assert.equal(state.askedBoss, 1);
+  assert.equal(state.rounds, 2);
+});
+
+test("legacy branch snapshots default the missing question count safely", () => {
+  const state = createState(2, null, 3);
+  assert.equal(rehydrate(state, snapshot({ rounds: 1 })), true);
+  assert.equal(state.askedBoss, 0);
 });
 
 test("any moved field makes the snapshot differ", () => {
@@ -68,6 +84,7 @@ test("a fresh session takes the branch's word for a task in flight", () => {
   assert.deepEqual(state.boss, boss);
   assert.equal(state.task, "t");
   assert.equal(state.plan, "p");
+  assert.equal(state.askedBoss, 0);
 });
 
 test("a live phase is never overwritten by the branch", () => {
