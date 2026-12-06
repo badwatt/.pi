@@ -7,11 +7,11 @@
  * collects best-effort.
  */
 
-/** Tools whose successful use means the worker changed something. */
-const WRITE_TOOLS = new Set(["edit", "write"]);
+/** Tools whose successful use can name files the worker changed. */
+const WRITE_TOOLS = new Set(["edit", "write", "ctx_edit", "ctx_patch"]);
 
 /** Commands can write too (`sed -i`, redirections); the name alone cannot tell. */
-const COMMAND_TOOLS = new Set(["bash"]);
+const COMMAND_TOOLS = new Set(["bash", "ctx_shell", "shell"]);
 
 export interface WorkerActivity {
   /** Files named by a successful edit/write. */
@@ -26,14 +26,16 @@ export const emptyActivity = (): WorkerActivity => ({ files: [], ranCommands: fa
 export function touchedPaths(toolName: string, input: unknown): string[] {
   if (!WRITE_TOOLS.has(toolName) || !input || typeof input !== "object") return [];
   const record = input as Record<string, unknown>;
+  if (toolName === "ctx_patch" && record["dry_run"] === true) return [];
   const out: string[] = [];
-  if (typeof record["path"] === "string" && record["path"].trim()) out.push(record["path"].trim());
-  const edits = record["edits"];
-  if (Array.isArray(edits)) {
-    for (const edit of edits) {
-      const path = (edit as { path?: unknown })?.path;
-      if (typeof path === "string" && path.trim()) out.push(path.trim());
-    }
+  const addPath = (value: unknown): void => {
+    if (typeof value === "string" && value.trim()) out.push(value.trim());
+  };
+  addPath(record["path"]);
+  for (const key of ["edits", "ops"]) {
+    const entries = record[key];
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) addPath((entry as { path?: unknown })?.path);
   }
   return out;
 }

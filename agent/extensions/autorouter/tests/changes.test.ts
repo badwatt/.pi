@@ -32,6 +32,45 @@ test("a command is activity but not a named change", () => {
   assert.equal(hasActivity(activity), true);
 });
 
+test("lean-ctx shell aliases count as command activity", () => {
+  for (const tool of ["ctx_shell", "shell"]) {
+    const activity = emptyActivity();
+    noteActivity(activity, tool, { command: "git status" });
+    assert.equal(activity.ranCommands, true, tool);
+    assert.deepEqual(activity.files, [], tool);
+    assert.equal(hasActivity(activity), true, tool);
+  }
+});
+
+test("lean-ctx edit tools record top-level and batch paths", () => {
+  assert.deepEqual(touchedPaths("ctx_edit", { path: "src/a.ts", old_string: "x", new_string: "y" }), ["src/a.ts"]);
+  assert.deepEqual(touchedPaths("ctx_patch", { path: "src/a.ts", op: "replace_unique" }), ["src/a.ts"]);
+  assert.deepEqual(
+    touchedPaths("ctx_patch", { ops: [{ path: "src/a.ts" }, { path: "src/b.ts" }, { line: 5 }] }),
+    ["src/a.ts", "src/b.ts"],
+  );
+  assert.deepEqual(
+    touchedPaths("ctx_patch", { path: "src/root.ts", ops: [{ path: "src/other.ts" }] }),
+    ["src/root.ts", "src/other.ts"],
+  );
+});
+
+test("read-only, unknown, and dry-run lean-ctx calls are not write activity", () => {
+  const activity = emptyActivity();
+  noteActivity(activity, "ctx_patch", { path: "src/a.ts", dry_run: true });
+  noteActivity(activity, "ctx_grep", { pattern: "x" });
+  noteActivity(activity, "unknown_tool", { path: "src/b.ts" });
+  assert.deepEqual(touchedPaths("ctx_patch", { ops: [{ path: "src/a.ts" }], dry_run: true }), []);
+  assert.equal(hasActivity(activity), false);
+});
+
+test("lean-ctx paths accumulate without duplicates", () => {
+  const activity = emptyActivity();
+  noteActivity(activity, "ctx_edit", { path: "a.ts" });
+  noteActivity(activity, "ctx_patch", { ops: [{ path: "a.ts" }, { path: "b.ts" }] });
+  assert.deepEqual(activity.files, ["a.ts", "b.ts"]);
+});
+
 test("files accumulate without duplicates", () => {
   const activity = emptyActivity();
   noteActivity(activity, "write", { path: "a.ts" });
