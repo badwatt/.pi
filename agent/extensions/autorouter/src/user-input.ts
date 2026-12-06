@@ -98,16 +98,24 @@ export function mapUserNeed(
 }
 
 /**
- * A reply that resumes a parked task: a plain go-ahead.
+ * A reply that resumes a parked task: a plain go-ahead, and nothing else.
  *
- * Deliberately only the words themselves. A length rule treated ANY short
- * message as a continuation, so a short new request ("añade un test a foo.ts")
- * resumed the previous plan instead of routing the new request. The boundary is
- * unicode-aware because `\b` does not treat accented letters as word
- * characters, which made `sí` unmatchable.
+ * The WHOLE reply must be go-ahead phrases. Matching a token anywhere made
+ * "ok, usa postgres" a bare continuation, so the parked plan resumed without
+ * the answer the boss had asked for — the same loss the length rule caused for
+ * a short new request ("añade un test a foo.ts" resumed the previous plan).
+ * Extra content of any kind keeps the reply: appending a redundant "ok" is
+ * harmless, dropping an instruction is not. The phrases are joined only by
+ * whitespace or a comma, with optional trailing period/exclamation marks: "ok.",
+ * "DO IT!", "ok, do it" and "adelante, hazlo" count, while a question ("ok?"),
+ * a quoted term ("`go`") or a symbol ("ok + go") is content and is kept.
  */
-const CONTINUE_RE =
-  /(?<![\p{L}\p{N}])(ok|okay|go|sí|si|adelante|dale|hazlo|continúa|continua|proceed|yes|do it)(?![\p{L}\p{N}])/iu;
+const GO_AHEAD =
+  "(?:okay|ok|go|sí|si|adelante|dale|hazlo|continúa|continua|proceed|yes|do it)";
+const CONTINUE_RE = new RegExp(
+  `^\\s*${GO_AHEAD}(?:[\\s,]+${GO_AHEAD})*[.!]*\\s*$`,
+  "iu",
+);
 export const isContinuation = (prompt: string): boolean => CONTINUE_RE.test(prompt);
 
 /**

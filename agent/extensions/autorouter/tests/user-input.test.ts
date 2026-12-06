@@ -73,3 +73,33 @@ test("the parked task is trimmed, and an empty one still resumes", () => {
   assert.equal(resumeTask("  plan  ", "go"), "plan");
   assert.equal(resumeTask("", "postgres"), "\n\nThe user replied:\npostgres");
 });
+
+test("a go-ahead inside a longer reply does not swallow the rest", () => {
+  // The approval token is there, but the reply carries the answer the boss
+  // asked for; resuming the plan alone would drop it.
+  for (const reply of [
+    "ok, usa postgres",
+    "si quieres usa postgres",
+    "continúa con el paso 2",
+    "yes but use postgres",
+  ]) {
+    assert.equal(isContinuation(reply), false, reply);
+    assert.equal(resumeTask("PLAN", reply), `PLAN\n\nThe user replied:\n${reply}`, reply);
+  }
+});
+
+test("a whole reply of go-ahead phrases is still a bare continuation", () => {
+  for (const reply of ["ok", "sí", "adelante, hazlo", "ok, do it", "ok.", "DO IT!", "  go  "]) {
+    assert.equal(isContinuation(reply), true, reply);
+    assert.equal(resumeTask("Do the work", reply), "Do the work", reply);
+  }
+});
+
+test("question punctuation or a meaningful symbol is content, not a bare go-ahead", () => {
+  // A question mark is asking something, an inverted mark opens it, a backtick
+  // quotes a term ("go" the language), and "+"/an emoji carry meaning.
+  for (const reply of ["ok?", "¿sí?", "`go`", "ok + go", "ok 👍"]) {
+    assert.equal(isContinuation(reply), false, reply);
+    assert.equal(resumeTask("PLAN", reply), `PLAN\n\nThe user replied:\n${reply}`, reply);
+  }
+});
