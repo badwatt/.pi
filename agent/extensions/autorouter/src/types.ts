@@ -93,6 +93,8 @@ export interface RegistryModel {
   baseUrl?: string;
   reasoning?: boolean;
   thinkingLevelMap?: Record<string, string | null>;
+  /** Pi's own getSupportedThinkingLevels result, precomputed at the host boundary. */
+  thinkingLevels?: readonly ThinkingLevel[];
 }
 
 export interface ModelRegistryLike {

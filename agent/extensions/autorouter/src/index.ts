@@ -61,6 +61,7 @@ import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type 
 import { rehydrate, roleForPhase, sameRouteState, toRouteState } from "./router.js";
 import { expandPiDefault, type PiDefaults } from "./pi-default.js";
 import { effectiveThinkingLevel } from "./effort.js";
+import { piThinkingLevels } from "./effort-pi.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, RoleModel } from "./types.js";
 
 /** Tools a boss phase must never have: the worker's write path. */
@@ -352,7 +353,11 @@ export default function autorouter(pi: ExtensionAPI): void {
         noteSwitch(rt.ledger);
       }
     }
-    const thinkingLevel = effectiveThinkingLevel(request?.thinkingLevel, ref.thinkingLevel, model);
+    const thinkingLevel = effectiveThinkingLevel(
+      request?.thinkingLevel,
+      ref.thinkingLevel,
+      piThinkingLevels(model),
+    );
     const state = toRouteState(rt.state);
     return sameRouteState(state, request?.state)
       ? { model, thinkingLevel }
@@ -382,7 +387,10 @@ export default function autorouter(pi: ExtensionAPI): void {
       if (!worker) throw new Error("autorouter: no worker model for a direct request");
       const model = registry(ctx)?.find?.(worker.provider, worker.modelId);
       if (!model) throw new Error(`autorouter: ${worker.provider}/${worker.modelId} is not in the catalog`);
-      return { model, thinkingLevel: effectiveThinkingLevel(request?.thinkingLevel, worker.thinkingLevel, model) };
+      return {
+        model,
+        thinkingLevel: effectiveThinkingLevel(request?.thinkingLevel, worker.thinkingLevel, piThinkingLevels(model)),
+      };
     }
 
     // A restart or a compaction: the branch remembers a task the live state lost.

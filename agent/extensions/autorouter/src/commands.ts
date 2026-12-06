@@ -9,6 +9,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { saveConfig } from "./config.js";
+import { piThinkingLevels } from "./effort-pi.js";
 import { isPiDefault, PI_DEFAULT, type PiDefaults } from "./pi-default.js";
 import { describeState } from "./status.js";
 import { formatLedger, type Ledger } from "./ledger.js";
@@ -82,7 +83,10 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
     const reg = deps.registry(ctx);
     const available: RegistryModel[] = (() => {
       try {
-        return [...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])];
+        return [...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])].map((model) => ({
+          ...model,
+          thinkingLevels: piThinkingLevels(model),
+        }));
       } catch {
         return [];
       }
@@ -100,10 +104,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
       {
         provider: PI_DEFAULT.provider,
         id: PI_DEFAULT.model,
-        ...(defaultModel ? {
-          reasoning: defaultModel.reasoning,
-          thinkingLevelMap: defaultModel.thinkingLevelMap,
-        } : {}),
+        thinkingLevels: piThinkingLevels(defaultModel),
       },
       ...available,
     ];

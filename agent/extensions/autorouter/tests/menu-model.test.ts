@@ -61,7 +61,7 @@ test("removing and reordering keep priority equal to position", () => {
 });
 
 test("effort cycles through inherit and only levels supported by that model", () => {
-  const model = { provider: "p", id: "m", reasoning: true, thinkingLevelMap: { off: null, xhigh: "xhigh" } };
+  const model = { provider: "p", id: "m", thinkingLevels: ["minimal", "low", "medium", "high", "xhigh"] as const };
   const ref = { provider: "p", model: "m", priority: 1 };
   const first = cycleThinkingLevel(ref, model);
   assert.equal(first.thinkingLevel, "minimal");
@@ -76,7 +76,7 @@ test("effort cycles through inherit and only levels supported by that model", ()
 test("the pi default alias uses resolved physical model capabilities without changing its identity", () => {
   const c = cfg();
   c.boss.models = [{ provider: "pi", model: "defaultModel", priority: 1 }];
-  const aliasModel = { provider: "pi", id: "defaultModel", reasoning: true, thinkingLevelMap: { off: null, high: "high" } };
+  const aliasModel = { provider: "pi", id: "defaultModel", thinkingLevels: ["minimal", "low", "medium", "high"] as const };
   assert.deepEqual(sectionRows("boss", c, [aliasModel]), [ADD_ROW, "1. pi/defaultModel · effort inherit"]);
   let aliasRef = c.boss.models[0]!;
   for (let index = 0; index < 4; index++) aliasRef = cycleThinkingLevel(aliasRef, aliasModel);

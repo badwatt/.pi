@@ -9,17 +9,6 @@ import type { AutoConfig, ModelRef, RegistryModel, ThinkingLevel } from "../type
 
 export type Section = "boss" | "worker" | "routing" | "classifier" | "ux" | "save" | "discard";
 
-const supportedThinkingLevels = (model: RegistryModel | undefined): ThinkingLevel[] | null => {
-  if (!model || typeof model.reasoning !== "boolean") return null;
-  if (!model.reasoning) return ["off"];
-  return (["off", "minimal", "low", "medium", "high", "xhigh", "max"] as ThinkingLevel[]).filter((level) => {
-    const mapped = model.thinkingLevelMap?.[level];
-    if (mapped === null) return false;
-    if (level === "xhigh" || level === "max") return typeof mapped === "string";
-    return true;
-  });
-};
-
 export interface SectionDef {
   id: Section;
   label: string;
@@ -72,7 +61,7 @@ export function sectionRows(section: Section, config: AutoConfig, catalog: Regis
     case "worker":
       return [ADD_ROW, ...config[section].models.map((m, i) => {
         const model = catalog.find((candidate) => candidate.provider === m.provider && candidate.id === m.model);
-        const supported = supportedThinkingLevels(model);
+        const supported = model?.thinkingLevels ?? null;
         const effort = m.thinkingLevel === undefined
           ? "inherit"
           : supported === null
@@ -111,7 +100,7 @@ export const addRef = (refs: ModelRef[], provider: string, model: string): Model
 
 /** Cycle one chain entry through inherit and only the catalog's supported levels. */
 export function cycleThinkingLevel(ref: ModelRef, model: RegistryModel | undefined): ModelRef {
-  const supported = supportedThinkingLevels(model);
+  const supported = model?.thinkingLevels ?? null;
   if (!supported) {
     if (ref.thinkingLevel === undefined) return ref;
     const { thinkingLevel: _old, ...base } = ref;
