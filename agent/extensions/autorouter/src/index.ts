@@ -912,10 +912,14 @@ export default function autorouter(pi: ExtensionAPI): void {
       const baseline = await rt.treeBaseline;
       const currentSnapshot = await snapshotTree(cwd, baseline?.dirtyPaths ?? []);
       const currentTree = currentSnapshot.fingerprint;
-      // Only meaningful when we could read the tree at all.
-      const treeChanged = baseline?.fingerprint == null || currentTree === null
-        ? hasActivity(rt.activity)
-        : currentTree !== baseline.fingerprint;
+      // An unknown tree is not a clean tree: keep review eligible, but the
+      // collector will send metadata only when it cannot establish a baseline.
+      const baselineAvailable = baseline !== null
+        && baseline.root !== null
+        && baseline.root === currentSnapshot.root
+        && baseline.fingerprint !== null
+        && currentTree !== null;
+      const treeChanged = !baselineAvailable || currentTree !== baseline!.fingerprint;
       const alreadyReviewed = rt.reviewedTree !== null && rt.reviewedTree === currentTree;
       const rawDecision = reviewPolicy({
         edited: rt.activity.files.length > 0,
@@ -947,8 +951,10 @@ export default function autorouter(pi: ExtensionAPI): void {
         const { summary: changeSummary, changed } = await collectChanges(
           cwd,
           rt.activity,
-          baseline?.dirtyPaths ?? [],
+          baseline?.dirtyPaths ?? null,
           treeChanged,
+          baselineAvailable,
+          baseline?.root ?? null,
         );
         // Commands alone with nothing in git: a commit moved HEAD, no byte on disk
         // changed. The fingerprint cannot see that; the empty diff settles it.
