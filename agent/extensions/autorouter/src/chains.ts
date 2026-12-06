@@ -83,8 +83,9 @@ export function detectFailoverError(message: string | undefined | null): string 
  * The request no longer fits the model's window.
  *
  * Not the model's fault — benching it would be wrong, and no fallback model is
- * guaranteed to help — so the caller only reports it. The fix is a shorter
- * session, which is the user's move.
+ * guaranteed to help — so the caller never cools anything down. It is an
+ * interruption, not a completion: Pi owns the recovery (its own compact-and-retry
+ * runs after the low-level run ends), so the caller only reports it.
  */
 export function isContextOverflow(message: string | undefined | null): boolean {
   if (!message) return false;

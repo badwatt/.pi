@@ -458,10 +458,14 @@ export default function autorouter(pi: ExtensionAPI): void {
     // same chain once. The task continues where it stopped.
     const failure = lastAssistantError((event as any).messages ?? []);
     if (failure) {
-      // The session outgrew the model's window: benching the model would be wrong
-      // (nothing is broken) and no fallback is guaranteed to fit. Say what to do.
+      // The request did not fit the window: an interruption, not a completion.
+      // Pi owns this one — with autorouter off, a 400 carrying
+      // `context_length_exceeded` triggers a summarization request and a retry
+      // on its own — so ending the task here, or switching the model or the
+      // tools, would sabotage that; and if Pi does not retry it would leave a
+      // half-closed task. Never bench the model: nothing is broken and no
+      // fallback is guaranteed to fit either.
       if (isContextOverflow(failure.message)) {
-        await finishTask(ctx);
         ctx.ui.notify(
           "autorouter: the session is too long for this model — run /compact or start a new session",
           "warning",
