@@ -109,3 +109,19 @@ export function mapUserNeed(
 const CONTINUE_RE =
   /(?<![\p{L}\p{N}])(ok|okay|go|sí|si|adelante|dale|hazlo|continúa|continua|proceed|yes|do it)(?![\p{L}\p{N}])/iu;
 export const isContinuation = (prompt: string): boolean => CONTINUE_RE.test(prompt);
+
+/**
+ * The task a parked run resumes with.
+ *
+ * A parked boss stopped to ask the user; the reply IS the answer, so it has to
+ * reach the worker. A bare go-ahead carries no answer, so the parked plan
+ * travels alone. The earlier rule — resume only on a go-ahead — threw the
+ * parked task away for every other reply, so answering "postgres" replanned the
+ * whole task from scratch.
+ */
+export function resumeTask(parked: string, reply: string): string {
+  const task = parked.trim();
+  const answer = reply.trim();
+  if (!answer || isContinuation(answer)) return task;
+  return `${task}\n\nThe user replied:\n${answer}`;
+}

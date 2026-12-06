@@ -34,7 +34,7 @@ import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
 import { buildEffortContext, mapEffort, resolveClassifiers } from "./classifier.js";
-import { askDecision, type DecisionCooldowns } from "./decision.js";
+import { askDecision, decisionAvailable, type DecisionCooldowns } from "./decision.js";
 import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
   awaitUser,
@@ -54,7 +54,7 @@ import {
   type AutoState,
 } from "./phases.js";
 import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
-import { buildUserContext, isContinuation, mapUserNeed } from "./user-input.js";
+import { buildUserContext, mapUserNeed, resumeTask } from "./user-input.js";
 import { lastAssistantAborted, lastAssistantError, lastAssistantText } from "./transcript.js";
 import { statusLabel } from "./status.js";
 import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type Ledger, type LedgerRole } from "./ledger.js";
@@ -105,6 +105,8 @@ interface Runtime {
    * window when the catalog declares one. Null until the task's first request.
    */
   routed: { provider: string; id: string; contextWindow?: number } | null;
+  /** A change review is running with the decision model unavailable. */
+  reviewDegraded: boolean;
   /**
    * The last run ended on a context overflow. Pi may still recover by itself;
    * the notice waits for `agent_settled`, which only fires once it has not.
@@ -130,6 +132,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     reviewedTree: null,
     ledger: emptyLedger(),
     routed: null,
+    reviewDegraded: false,
     overflowPending: false,
   };
 
@@ -474,6 +477,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       ? { provider: ctx.model.provider, modelId: ctx.model.id ?? ctx.model.modelId }
       : null);
     rt.state = createState(rt.config.routing.maxRounds, own, rt.config.routing.maxAskBoss ?? 0);
+    rt.reviewDegraded = false;
     rt.overflowPending = false;
     captureBaselineTools();
     updateStatus(ctx);
@@ -501,24 +505,29 @@ export default function autorouter(pi: ExtensionAPI): void {
     captureBaselineTools();
 
     // A parked task: the boss stopped on the previous turn waiting for the
-    // user. A plain go-ahead resumes it on the worker with the plan the boss
-    // already made — re-classifying would only rebuild the loop that stopped. A
-    // new request abandons the parked plan.
+    // user. The reply resumes it on the worker — re-classifying would only
+    // rebuild the loop that stopped — and the reply itself travels with the
+    // plan, because for a parked question the reply IS the answer. `/autorouter
+    // cancel` is how the user discards it instead.
     const pending = rt.state.pendingTask;
     if (pending !== null) {
-      if (isContinuation(event.prompt)) {
-        const worker = resolveRole("worker", ctx);
-        if (worker && (await applyRole(worker, ctx, workerToolSet()))) {
-          rt.state.plan = pending;
-          rt.state.askedBoss = 0;
-          startWork(rt.state, worker);
-          rt.retryQueued = false;
-          rt.autoHandoffDone = false;
-          log("continuing pending task after user reply");
-          updateStatus(ctx);
-          return;
-        }
+      const worker = resolveRole("worker", ctx);
+      if (worker && (await applyRole(worker, ctx, workerToolSet()))) {
+        // The reply resumes the parked task: a bare go-ahead keeps the parked
+        // plan, anything else is the answer the boss was waiting for and travels
+        // with it. Throwing the task away for every other reply is what made
+        // answering a question replan the whole task from scratch.
+        rt.state.plan = resumeTask(pending, event.prompt);
+        rt.state.pendingTask = null;
+        rt.state.askedBoss = 0;
+        startWork(rt.state, worker);
+        rt.retryQueued = false;
+        rt.autoHandoffDone = false;
+        log("resuming the parked task with the user's reply");
+        updateStatus(ctx);
+        return;
       }
+      // No worker to resume on: start over rather than strand the task.
       rt.state.pendingTask = null;
       rt.state.plan = null;
     }
@@ -940,21 +949,37 @@ export default function autorouter(pi: ExtensionAPI): void {
         if (commandsOnlyNoChange) log("commands changed no content — nothing to review");
         if (!commandsOnlyNoChange) {
           if (decision === "ask-model") {
-            noteDecision(rt.ledger);
-            const verdict = await askDecision(
-              registry(ctx),
-              classifyEndpoints(ctx),
-              buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary, reviewSteps),
-              { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
-              (raw) => mapReview(raw, rt.config.routing.review?.confidence ?? 0.7),
-            );
-            // A missing or doubtful verdict reviews: looking costs a turn, not
-            // looking costs a wrong result.
-            wanted = verdict?.review !== false;
-            log(
-              `change review: ${verdict === null ? "no verdict → reviewing" : verdict.review ? "yes" : "no"}` +
-                (verdict?.confidence !== undefined ? ` (conf=${verdict.confidence.toFixed(2)})` : ""),
-            );
+            const endpoints = classifyEndpoints(ctx);
+            if (!decisionAvailable(endpoints, rt.decisionCooldowns, now())) {
+              // The decision model is off or cooling down after a failure: fall
+              // back to the deterministic policy instead of sending every clean
+              // task to the boss for the whole cooldown.
+              wanted = false;
+              if (!rt.reviewDegraded) {
+                rt.reviewDegraded = true;
+                log("change review: decision model unavailable → deterministic policy");
+                if (rt.config.ux.toast) {
+                  ctx.ui.notify("autorouter: classifier unavailable — change reviews degraded", "warning");
+                }
+              }
+            } else {
+              rt.reviewDegraded = false;
+              noteDecision(rt.ledger);
+              const verdict = await askDecision(
+                registry(ctx),
+                endpoints,
+                buildReviewContext(rt.state.task ?? "", rt.state.plan ?? "", changeSummary, reviewSteps),
+                { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
+                (raw) => mapReview(raw, rt.config.routing.review?.confidence ?? 0.7),
+              );
+              // A missing or doubtful verdict reviews: looking costs a turn, not
+              // looking costs a wrong result.
+              wanted = verdict?.review !== false;
+              log(
+                `change review: ${verdict === null ? "no verdict → reviewing" : verdict.review ? "yes" : "no"}` +
+                  (verdict?.confidence !== undefined ? ` (conf=${verdict.confidence.toFixed(2)})` : ""),
+              );
+            }
           } else if (stepped) {
             log(`worker left ${progress.total - progress.done}/${progress.total} plan steps unmarked — reviewing`);
           } else {

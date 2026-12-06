@@ -126,9 +126,9 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
   }
 
   pi.registerCommand("autorouter", {
-    description: "autorouter: configuration menu (no args), status, on/off, boss/model, worker/model",
+    description: "autorouter: configuration menu (no args), status, on/off, boss/model, worker/model, cancel",
     getArgumentCompletions: (prefix: string) => {
-      const cmds = ["config", "status", "on", "off", "boss", "worker"].filter((c) => c.startsWith(prefix.trim()));
+      const cmds = ["config", "status", "on", "off", "boss", "worker", "cancel"].filter((c) => c.startsWith(prefix.trim()));
       return cmds.length ? cmds.map((c) => ({ value: c, label: c })) : null;
     },
     handler: async (args: string, ctx: any) => {
@@ -160,6 +160,19 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         ctx.ui.notify(`autorouter: ${deps.config.enabled ? "on" : "off"}`, "info");
         return;
       }
+      if (arg === "cancel") {
+        // The parked task is only visible through its effect, so give the user
+        // an explicit way to abandon it after an abort or a boss question.
+        if (deps.state.pendingTask === null) {
+          ctx.ui.notify("autorouter: no parked task to discard", "info");
+          return;
+        }
+        deps.state.pendingTask = null;
+        deps.state.plan = null;
+        await deps.finishTask(ctx);
+        ctx.ui.notify("autorouter: parked task discarded", "info");
+        return;
+      }
       if (arg === "boss" || arg === "worker") {
         const ref = rest[0] ?? "";
         const [provider, ...modelParts] = ref.split("/");
@@ -179,7 +192,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         ctx.ui.notify(`autorouter: ${arg} chain starts with ${provider}/${model}`, "info");
         return;
       }
-      ctx.ui.notify("autorouter: usage /autorouter [status|on|off|boss <p/m>|worker <p/m>]", "info");
+      ctx.ui.notify("autorouter: usage /autorouter [status|on|off|cancel|boss <p/m>|worker <p/m>]", "info");
     },
   });
 }

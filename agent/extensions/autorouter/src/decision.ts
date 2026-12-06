@@ -22,6 +22,22 @@ export const DECISION_COOLDOWN_MS = 120_000;
 /** `provider/modelId` → epoch ms until which the classifier is skipped. */
 export type DecisionCooldowns = Map<string, number>;
 
+/**
+ * Whether any decision model can be asked right now.
+ *
+ * `false` means the classifier is off, or every one of them is cooling down
+ * after a failure. The caller should then use its deterministic policy instead
+ * of reading "no answer" as "review everything": a classifier that is down for
+ * two minutes must not send every clean task through the expensive model.
+ */
+export function decisionAvailable(
+  endpoints: ClassifierModel[],
+  cooldowns: DecisionCooldowns,
+  now: number,
+): boolean {
+  return endpoints.some((model) => (cooldowns.get(`${model.provider}/${model.id}`) ?? 0) <= now);
+}
+
 export interface AskDecisionOptions {
   timeoutMs: number;
   cooldowns: DecisionCooldowns;

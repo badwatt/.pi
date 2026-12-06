@@ -4,6 +4,7 @@ import {
   DECISION_COOLDOWN_MS,
   DECISION_TIMEOUT_FLOOR_MS,
   askDecision,
+  decisionAvailable,
 } from "../src/decision.ts";
 
 const model = (id: string) => ({ provider: "p", id });
@@ -102,4 +103,17 @@ test("a valid stop whose answer the mapper rejects does not cool the model down"
   );
   assert.equal(out, null);
   assert.equal(cooldowns.get("p/m"), undefined);
+});
+
+test("a classifier that is off, or every one cooling, is reported unavailable", () => {
+  const now = 1_000_000;
+  const endpoints = [model("a"), model("b")];
+  assert.equal(decisionAvailable([], new Map(), now), false);
+  assert.equal(decisionAvailable(endpoints, new Map(), now), true);
+  // One cooling, one healthy: still available. This is the case that must not
+  // turn every clean task into a review.
+  assert.equal(decisionAvailable(endpoints, new Map([["p/a", now + 1_000]]), now), true);
+  assert.equal(decisionAvailable(endpoints, new Map([["p/a", now + 1_000], ["p/b", now + 1_000]]), now), false);
+  // A cooldown that just expired is available again.
+  assert.equal(decisionAvailable(endpoints, new Map([["p/a", now], ["p/b", now]]), now), true);
 });
