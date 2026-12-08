@@ -18,12 +18,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   capOutputTokens,
+  clearFailure,
   detectFailoverError,
   firstInChain,
   isContextOverflow,
   markFailed,
   modelKey,
   nextInChain,
+  nextToRecover,
   OUTPUT_FLOOR_TOKENS,
   retryFailoverCode,
   type Cooldowns,
@@ -33,7 +35,7 @@ import { collectChanges, snapshotTree, type TreeSnapshot } from "./git.js";
 import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
-import { buildEffortContext, mapEffort, resolveClassifiers } from "./classifier.js";
+import { buildEffortContext, effortWhenUnavailable, mapEffort, resolveClassifiers } from "./classifier.js";
 import { askDecision, decisionAvailable, type DecisionCooldowns } from "./decision.js";
 import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
@@ -64,7 +66,7 @@ import { rehydrate, roleForPhase, sameRouteState, toRouteState } from "./router.
 import { expandPiDefault, type PiDefaults } from "./pi-default.js";
 import { effectiveThinkingLevel } from "./effort.js";
 import { piThinkingLevels } from "./effort-pi.js";
-import type { AutoConfig, ClassifierModel, ModelRegistryLike, RoleModel } from "./types.js";
+import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RoleModel } from "./types.js";
 
 /** Tools a boss phase must never have: the worker's write path. */
 const BOSS_BLOCKED = new Set(["edit", "write", "bash"]);
@@ -111,6 +113,8 @@ interface Runtime {
   routed: { provider: string; id: string; contextWindow?: number } | null;
   /** A change review is running with the decision model unavailable. */
   reviewDegraded: boolean;
+  /** The one notice per session that a configured classifier never answered. */
+  classifierUnavailable: boolean;
   /**
    * The last run ended on a context overflow. Pi may still recover by itself;
    * the notice waits for `agent_settled`, which only fires once it has not.
@@ -137,6 +141,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     ledger: emptyLedger(),
     routed: null,
     reviewDegraded: false,
+    classifierUnavailable: false,
     overflowPending: false,
   };
 
@@ -233,9 +238,30 @@ export default function autorouter(pi: ExtensionAPI): void {
     if (model) await pi.setModel(model as never);
   }
 
+  /**
+   * The boss chain head — the model this task would otherwise have run on.
+   *
+   * Read from the config, not from the live state, so a task that never
+   * reached the boss still has a baseline to compare its spend against. The
+   * `pi/defaultModel` alias is expanded first, and cooldowns are ignored on
+   * purpose: the baseline describes the user's choice, not today's outages.
+   */
+  function baselinePricing(ctx: any): Pricing | null {
+    const head = [...expandPiDefault(rt.config.boss.models, rt.piDefaults)].sort(
+      (a, b) => a.priority - b.priority,
+    )[0];
+    if (!head) return null;
+    try {
+      const model = registry(ctx)?.find?.(head.provider, head.model) as { cost?: Pricing } | undefined;
+      return model?.cost && typeof model.cost === "object" ? model.cost : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** End of task: the user gets their model and their tools back. */
   async function finishTask(ctx: any): Promise<void> {
-    log(formatLedger(rt.ledger));
+    log(formatLedger(rt.ledger, baselinePricing(ctx)));
     finish(rt.state);
     rt.retryQueued = false;
     rt.autoHandoffDone = false;
@@ -287,12 +313,23 @@ export default function autorouter(pi: ExtensionAPI): void {
     const reg = registry(ctx);
     // The `pi/defaultModel` alias is expanded HERE, not at save time: the chain
     // then follows pi's current default without a router edit.
-    return firstInChain(expandPiDefault(rt.config[role].models, rt.piDefaults), {
-      find: (provider, modelId) => reg?.find?.(provider, modelId),
+    const chain = expandPiDefault(rt.config[role].models, rt.piDefaults);
+    const deps = {
+      find: (provider: string, modelId: string) => reg?.find?.(provider, modelId),
       cooldowns: rt.cooldowns,
       now: now(),
       skip,
-    });
+    };
+    const usable = firstInChain(chain, deps);
+    if (usable) return usable;
+    // Every entry is benched. One probe beats refusing to work: a cooldown is a
+    // prediction, and a 2xx clears it through after_provider_response. An empty
+    // account (402) is never probed, since it does not refill by asking.
+    const probe = nextToRecover(chain, deps);
+    if (probe) {
+      log(`${role}: every model is benched — probing ${probe.provider}/${probe.modelId} early`);
+    }
+    return probe;
   }
 
   function nextRole(role: "boss" | "worker", failed: string, ctx: any): RoleModel | null {
@@ -515,6 +552,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       : null);
     rt.state = createState(rt.config.routing.maxRounds, own, rt.config.routing.maxAskBoss ?? 0);
     rt.reviewDegraded = false;
+    rt.classifierUnavailable = false;
     rt.overflowPending = false;
     captureBaselineTools();
     updateStatus(ctx);
@@ -592,8 +630,13 @@ export default function autorouter(pi: ExtensionAPI): void {
       return;
     }
 
+    // Is a classifier configured at all? An empty one is the user's choice to
+    // plan every turn; a broken one is not.
+    const classifierConfigured =
+      rt.config.routing.classifier.mode === "decision" && rt.config.routing.classifier.models.length > 0;
     const endpoints = classifyEndpoints(ctx);
-    noteDecision(rt.ledger);
+    // Only a call the router actually pays for is counted.
+    if (classifierConfigured) noteDecision(rt.ledger);
     const effort = await askDecision(
       registry(ctx),
       endpoints,
@@ -601,8 +644,18 @@ export default function autorouter(pi: ExtensionAPI): void {
       { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
       (raw) => mapEffort(raw, rt.config.routing.minConfidence),
     );
+    if (classifierConfigured && effort === null && !rt.classifierUnavailable) {
+      rt.classifierUnavailable = true;
+      log("classifier unavailable → starting on the worker instead of escalating");
+      if (rt.config.ux.toast) {
+        ctx.ui.notify(
+          "autorouter: classifier unavailable — starting on the worker until it answers again",
+          "warning",
+        );
+      }
+    }
     const verdict = effort === null
-      ? { effort: "plan" as const, via: "fallback" as const }
+      ? { effort: effortWhenUnavailable(classifierConfigured), via: "fallback" as const }
       : { ...effort, via: "decision" as const };
     const startPhase = phaseForEffort(verdict.effort);
     log(`effort=${verdict.effort} via=${verdict.via} conf=${verdict.confidence ?? "?"} → ${startPhase}`);
@@ -658,6 +711,25 @@ export default function autorouter(pi: ExtensionAPI): void {
       floor: OUTPUT_FLOOR_TOKENS,
     });
     return capped === payload ? undefined : capped;
+  }));
+
+  // A model that answers is not benched — and now something does ask it:
+  //
+  // `rt.routed` is the right source for the response in hand, because routeTo()
+  // writes it for every request the router sends, so a 2xx is evidence about
+  // exactly the model that produced it. The request that can reach a benched
+  // model is the one `resolveRole` picks when a whole chain is cooling
+  // (`nextToRecover`): without that probe, the bench could only ever expire on
+  // its own clock, and a transient 429 would cost the model for up to six hours.
+  pi.on("after_provider_response", guarded("after_provider_response", (event: any) => {
+    if (!rt.config.enabled || rt.state.phase === "idle") return;
+    const status = Number(event?.status);
+    if (!(status >= 200 && status < 300)) return;
+    const model = rt.routed;
+    if (!model) return;
+    if (clearFailure(rt.cooldowns, model.provider, model.id)) {
+      log(`${model.provider}/${model.id} answered — cooldown cleared`);
+    }
   }));
 
   // ── Read-only gate ───────────────────────────────────────────
@@ -866,11 +938,13 @@ export default function autorouter(pi: ExtensionAPI): void {
       const needsUser = rt.state.askedUser
         ? true
         : await (async () => {
-            // The explicit tool settles it; otherwise ask.
-            noteDecision(rt.ledger);
+            // The explicit tool settles it; otherwise ask — and only a call that
+            // is actually made is counted.
+            const userEndpoints = classifyEndpoints(ctx);
+            if (userEndpoints.length > 0) noteDecision(rt.ledger);
             const verdict = await askDecision(
               registry(ctx),
-              classifyEndpoints(ctx),
+              userEndpoints,
               buildUserContext(rt.state.task ?? "", text),
               { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
               (raw) => mapUserNeed(raw, rt.config.routing.review?.confidence ?? 0.7),
@@ -1103,6 +1177,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       return rt.piDefaults;
     },
     registry,
+    baselinePricing,
     updateStatus,
     finishTask,
   });

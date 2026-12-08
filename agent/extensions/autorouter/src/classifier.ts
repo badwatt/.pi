@@ -43,6 +43,23 @@ export function buildEffortContext(prompt: string): EffortContextLike {
 }
 
 /**
+ * Which way a turn starts when nobody answered the effort question.
+ *
+ * Two different situations hide behind the same `null`:
+ *
+ *   - No classifier is configured (`mode: "off"`, or an empty model list).
+ *     That is the user's choice: planning every turn is the documented
+ *     behaviour, so it stays.
+ *   - A classifier IS configured but every endpoint failed or is cooling down.
+ *     The choice was to classify, not to escalate: sending every task to the
+ *     boss for the whole cooldown is the expensive direction, and it is exactly
+ *     what a broken judge must not cause. The worker starts instead — the
+ *     session's own executor, with failure review still behind it — and one
+ *     notice says why the turn was not classified.
+ */
+export const effortWhenUnavailable = (configured: boolean): Effort => (configured ? "direct" : "plan");
+
+/**
  * Map an answer onto the router's verdict.
  *
  * Uncertainy plans: a boss turn is read-only and cheap, while a worker turn on

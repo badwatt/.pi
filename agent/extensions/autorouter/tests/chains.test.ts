@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   BILLING_COOLDOWN_MS,
   capOutputTokens,
+  clearFailure,
+  COOLDOWN_MAX_MS,
   detectFailoverError,
   firstInChain,
   isContextOverflow,
@@ -10,6 +12,7 @@ import {
   markFailed,
   modelKey,
   nextInChain,
+  nextToRecover,
   OUTPUT_FLOOR_TOKENS,
   resolveChain,
   retryFailoverCode,
@@ -42,11 +45,75 @@ test("same physical identity can resolve with different role-specific effort", (
 
 test("a cooled model leaves the rotation until it expires", () => {
   const cooldowns = new Map();
-  markFailed(cooldowns, "a", "one", 1_000, "429");
+  markFailed(cooldowns, "a", "one", 1_000, "503");
   assert.equal(isCooling(cooldowns, "a", "one", 1_500), true);
   assert.equal(isCooling(cooldowns, "a", "one", 1_000 + 2 * 60_000), false);
   const deps = { find: () => ({}), cooldowns, now: 1_500 };
   assert.deepEqual(resolveChain(chain, deps).map((r) => r.modelId), ["two", "three"]);
+});
+
+test("a rate limit waits out the window, a server blip does not", () => {
+  const cooldowns = new Map();
+  // 429: a client-side window outlives a minute, so it starts at the 16 min rung.
+  markFailed(cooldowns, "a", "one", 0, "429");
+  assert.equal(isCooling(cooldowns, "a", "one", 15 * 60_000), true);
+  assert.equal(isCooling(cooldowns, "a", "one", 16 * 60_000), false);
+  // 5xx: a server blip may be gone in a minute, so it starts at the bottom.
+  const transient = new Map();
+  markFailed(transient, "a", "one", 0, "503");
+  assert.equal(isCooling(transient, "a", "one", 59_000), true);
+  assert.equal(isCooling(transient, "a", "one", 60_000), false);
+});
+
+test("each repeat failure climbs the ladder, capped at six hours", () => {
+  const cooldowns = new Map();
+  markFailed(cooldowns, "a", "one", 0, "503");
+  markFailed(cooldowns, "a", "one", 0, "503");
+  assert.equal(isCooling(cooldowns, "a", "one", 3 * 60_000), true);
+  assert.equal(isCooling(cooldowns, "a", "one", 4 * 60_000), false);
+  const capped = new Map();
+  for (let i = 0; i < 12; i++) markFailed(capped, "a", "one", 0, "429");
+  assert.equal(isCooling(capped, "a", "one", COOLDOWN_MAX_MS - 1), true);
+  assert.equal(isCooling(capped, "a", "one", COOLDOWN_MAX_MS), false);
+});
+
+test("a model that answers is taken off the bench", () => {
+  const cooldowns = new Map();
+  markFailed(cooldowns, "a", "one", 0, "429");
+  assert.equal(clearFailure(cooldowns, "a", "one"), true);
+  assert.equal(isCooling(cooldowns, "a", "one", 1), false);
+  // Nothing to clear: reported so the caller does not log a false recovery.
+  assert.equal(clearFailure(cooldowns, "a", "one"), false);
+});
+
+test("an entirely benched chain is probed once, soonest recovery first", () => {
+  const cooldowns = new Map();
+  markFailed(cooldowns, "a", "one", 0, "503"); // 1 min rung
+  markFailed(cooldowns, "a", "two", 0, "429"); // 16 min rung
+  const refs = [{ provider: "a", model: "one", priority: 1 }, { provider: "a", model: "two", priority: 2 }];
+  const deps = { find: () => ({}), cooldowns, now: 1_000 };
+  // Neither is usable through the ordinary chain, so the earlier one is probed.
+  assert.deepEqual(resolveChain(refs, deps), []);
+  assert.equal(nextToRecover(refs, deps)?.modelId, "one");
+});
+
+test("an empty account is never probed, and neither is the model that just failed", () => {
+  const cooldowns = new Map();
+  markFailed(cooldowns, "a", "one", 0, "402");
+  markFailed(cooldowns, "a", "two", 0, "429");
+  const refs = [{ provider: "a", model: "one", priority: 1 }, { provider: "a", model: "two", priority: 2 }];
+  const deps = { find: () => ({}), cooldowns, now: 1_000 };
+  // A billing wall does not refill because someone asked again.
+  assert.equal(nextToRecover(refs, deps)?.modelId, "two");
+  // The request that just failed is not its own probe.
+  assert.equal(nextToRecover(refs, { ...deps, skip: "a/two" }), null);
+  // A model pi cannot resolve, or an empty chain, is not a probe either.
+  assert.equal(nextToRecover(refs, { ...deps, find: () => undefined }), null);
+  assert.equal(nextToRecover([], deps), null);
+});
+
+test("nothing is probed when nothing is benched", () => {
+  assert.equal(nextToRecover(chain, { find: () => ({}), cooldowns: new Map(), now: 0 }), null);
 });
 
 test("credit exhaustion holds the model for the billing horizon", () => {

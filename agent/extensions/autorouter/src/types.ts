@@ -20,6 +20,17 @@ export interface ModelRef {
   thinkingLevel?: ThinkingLevel;
 }
 
+/**
+ * A model's price list, in USD per million tokens. Pi reports each response's
+ * cost already priced; this is what a comparable baseline needs.
+ */
+export interface Pricing {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
 /** A resolved model that can drive the session. */
 export interface RoleModel {
   provider: string;
@@ -92,6 +103,8 @@ export interface RegistryModel {
   api?: string;
   baseUrl?: string;
   reasoning?: boolean;
+  /** USD per million tokens, as Pi's catalog declares it. */
+  cost?: Pricing;
   thinkingLevelMap?: Record<string, string | null>;
   /** Pi's own getSupportedThinkingLevels result, precomputed at the host boundary. */
   thinkingLevels?: readonly ThinkingLevel[];

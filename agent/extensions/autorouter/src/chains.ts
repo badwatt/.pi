@@ -11,6 +11,8 @@ import type { ModelRef, RoleModel } from "./types.js";
 export interface CooldownEntry {
   until: number;
   attempts: number;
+  /** Why the model was benched; `402` is never probed early. */
+  code?: string;
 }
 
 export type Cooldowns = Map<string, CooldownEntry>;
@@ -25,6 +27,15 @@ export const COOLDOWN_MAX_MS = 6 * 60 * 60_000;
  * probing it every few minutes.
  */
 export const BILLING_COOLDOWN_MS = COOLDOWN_MAX_MS;
+/**
+ * Rungs a rate limit skips before its first cooldown: BASE * 4^2 = 16 min.
+ *
+ * A 5xx is a server blip and may be gone in a minute, so it starts at the
+ * bottom of the ladder. A 429 is a client-side window (requests per minute,
+ * tokens per day, plan quota) that outlives one; probing it after a minute
+ * only spends a request to be told the same thing again.
+ */
+export const RATE_COOLDOWN_START_RUNG = 2;
 
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const isThinkingLevel = (value: unknown): boolean => typeof value === "string" && THINKING_LEVELS.has(value);
@@ -51,15 +62,26 @@ export function markFailed(
 ): void {
   const key = modelKey(provider, model);
   const attempts = (cooldowns.get(key)?.attempts ?? 0) + 1;
-  const isBilling = code === "402";
-  const backoff = isBilling
-    ? billingMs
-    : Math.min(COOLDOWN_BASE_MS * 4 ** (attempts - 1), COOLDOWN_MAX_MS);
-  cooldowns.set(key, { until: now + backoff, attempts });
+  if (code === "402") {
+    // A billing wall does not clear on a timer; hold the whole horizon.
+    cooldowns.set(key, { until: now + billingMs, attempts, code });
+    return;
+  }
+  // A rate limit skips the first rungs; anything else starts at the bottom.
+  const rung = attempts - 1 + (code === "429" ? RATE_COOLDOWN_START_RUNG : 0);
+  const backoff = Math.min(COOLDOWN_BASE_MS * 4 ** rung, COOLDOWN_MAX_MS);
+  cooldowns.set(key, { until: now + backoff, attempts, ...(code ? { code } : {}) });
 }
 
-export function clearFailure(cooldowns: Cooldowns, provider: string, model: string): void {
-  cooldowns.delete(modelKey(provider, model));
+/**
+ * Un-bench a model that answered, and report whether it was benched at all.
+ *
+ * A cooldown is a guess about the future; a successful response is evidence
+ * about it. Without this a model stayed out of the rotation for the rest of
+ * its backoff (up to 6 hours) after one transient failure.
+ */
+export function clearFailure(cooldowns: Cooldowns, provider: string, model: string): boolean {
+  return cooldowns.delete(modelKey(provider, model));
 }
 
 /**
@@ -198,6 +220,43 @@ export function resolveChain(models: ModelRef[] | undefined, deps: ChainDeps): R
 /** The head of the chain, or null when nothing is usable. */
 export function firstInChain(models: ModelRef[] | undefined, deps: ChainDeps): RoleModel | null {
   return resolveChain(models, deps)[0] ?? null;
+}
+
+/**
+ * The cooling model that recovers soonest — the one worth asking when a role
+ * would otherwise have nothing to run on.
+ *
+ * A cooldown is a prediction, not a fact: a transient 429 can clear long before
+ * its 16-minute rung, and refusing to work for the rest of it is worse than one
+ * request that would prove it. This is not background probing — it only runs
+ * when every entry of the chain is benched and the alternative is not working at
+ * all, and a 2xx clears the bench through `clearFailure`.
+ *
+ * The billing wall (402) is never probed: an empty account does not refill
+ * because someone asked again. The `skip` model is excluded too, so a request
+ * that just failed is not retried as its own probe.
+ */
+export function nextToRecover(models: ModelRef[] | undefined, deps: ChainDeps): RoleModel | null {
+  if (!models?.length || !deps.find) return null;
+  let best: { ref: ModelRef; until: number } | null = null;
+  for (const ref of models) {
+    if (!ref?.provider || !ref?.model) continue;
+    if (deps.skip === modelKey(ref.provider, ref.model)) continue;
+    const entry = deps.cooldowns?.get(modelKey(ref.provider, ref.model));
+    if (!entry || entry.code === "402") continue;
+    if (!best || entry.until < best.until) best = { ref, until: entry.until };
+  }
+  if (!best) return null;
+  try {
+    if (!deps.find(best.ref.provider, best.ref.model)) return null;
+  } catch {
+    return null;
+  }
+  return {
+    provider: best.ref.provider,
+    modelId: best.ref.model,
+    ...(isThinkingLevel(best.ref.thinkingLevel) ? { thinkingLevel: best.ref.thinkingLevel } : {}),
+  };
 }
 
 /** Next usable model after \`failed\`, using the same chain. */

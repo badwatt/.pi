@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildEffortContext, mapEffort } from "../src/classifier.ts";
+import { buildEffortContext, effortWhenUnavailable, mapEffort } from "../src/classifier.ts";
 
 const answer = (choice: string, probabilities?: Record<string, number>, confidence?: number) => ({
   stopReason: "stop",
@@ -26,4 +26,13 @@ test("a malformed or failed answer yields no verdict", () => {
   assert.equal(mapEffort({ stopReason: "error", answers: {} }, 0.5), null);
   assert.equal(mapEffort(answer("maybe", { maybe: 1 }), 0.5), null);
   assert.equal(mapEffort({ stopReason: "stop", answers: { effort: { type: "bool", probability: 1 } } }, 0.5), null);
+});
+
+test("a broken classifier does not escalate every task to the boss", () => {
+  // Configured but silent (every endpoint failed or is cooling): the worker
+  // starts, because the user asked for routing, not for planning every turn.
+  assert.equal(effortWhenUnavailable(true), "direct");
+  // No classifier configured at all: planning every turn is the documented
+  // behaviour and stays that way.
+  assert.equal(effortWhenUnavailable(false), "plan");
 });

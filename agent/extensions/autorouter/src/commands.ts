@@ -16,7 +16,7 @@ import { formatLedger, type Ledger } from "./ledger.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { promoteRef } from "./tui/menu-model.js";
 import { sharedModels, unresolvedModels } from "./validate.js";
-import type { AutoConfig, ClassifierModel, ModelRegistryLike, RegistryModel } from "./types.js";
+import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RegistryModel } from "./types.js";
 import type { AutoState } from "./phases.js";
 
 /** The live router, read and written through the accessors so nothing goes stale. */
@@ -32,6 +32,8 @@ export interface CommandDeps {
   get ledger(): Ledger;
   get piDefaults(): PiDefaults | null;
   registry(ctx: any): ModelRegistryLike | undefined;
+  /** Price list of the model this task would have run on without the router. */
+  baselinePricing(ctx: any): Pricing | null;
   updateStatus(ctx: any): void;
   finishTask(ctx: any): Promise<void>;
 }
@@ -174,7 +176,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         const worker = deps.config.worker.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
         const shared = sharedModels(deps.config);
         ctx.ui.notify(
-          `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(deps.state)}\n${formatLedger(deps.ledger)}` +
+          `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(deps.state)}\n${formatLedger(deps.ledger, deps.baselinePricing(ctx))}` +
             (shared.length > 0
               ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
               : ""),

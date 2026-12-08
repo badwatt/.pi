@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage } from "../src/ledger.ts";
+import { emptyLedger, baselineCost, formatLedger, noteDecision, noteSwitch, recordUsage } from "../src/ledger.ts";
 
 test("a fresh ledger is empty and says so", () => {
   const ledger = emptyLedger();
@@ -100,6 +100,42 @@ test("millions and small numbers keep one line", () => {
   const ledger = emptyLedger();
   recordUsage(ledger, "other", { input: 1_500_000, output: 999 });
   assert.equal(formatLedger(ledger), "other 1.5M in/999 out · switches 0 · decisions 0");
+});
+
+test("money is reported per role and against the model the task would have run on", () => {
+  const ledger = emptyLedger();
+  recordUsage(ledger, "worker", {
+    input: 40_000,
+    output: 2_000,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: { total: 0.02 },
+  });
+  // The boss would have billed the same tokens at $3/M in, $15/M out.
+  const pricing = { input: 3, output: 15 };
+  assert.equal(baselineCost(ledger, pricing), 0.15);
+  assert.equal(
+    formatLedger(ledger, pricing),
+    "worker 40k in/2k out $0.020 · switches 0 · decisions 0 · cost $0.020 · baseline $0.150 · saved $0.130 (87%)",
+  );
+});
+
+test("no price, no baseline — and no invented savings", () => {
+  const ledger = emptyLedger();
+  recordUsage(ledger, "worker", { input: 1000, output: 100, cost: { total: 0.01 } });
+  assert.equal(baselineCost(ledger, null), null);
+  assert.equal(baselineCost(ledger, undefined), null);
+  assert.equal(formatLedger(ledger, null), "worker 1k in/100 out $0.010 · switches 0 · decisions 0 · cost $0.010");
+  // A free model yields a zero baseline, which is not a saving to advertise.
+  assert.equal(baselineCost(ledger, { input: 0, output: 0 }), 0);
+  assert.equal(formatLedger(ledger, { input: 0, output: 0 }).includes("baseline"), false);
+});
+
+test("running everything on the costly model is reported honestly, not as a saving", () => {
+  const ledger = emptyLedger();
+  recordUsage(ledger, "boss", { input: 10_000, output: 1_000, cost: { total: 0.05 } });
+  const line = formatLedger(ledger, { input: 1, output: 1 });
+  assert.match(line, /baseline \$0\.011 · over baseline \$0\.039/);
 });
 
 test("multiple responses of the same role add up", () => {
