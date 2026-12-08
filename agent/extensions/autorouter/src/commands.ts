@@ -71,7 +71,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
     ctx.ui.notify(`autorouter: ${deps.config.enabled ? "on" : "off"}`, "info");
   };
 
-  pi.registerShortcut("ctrl+shift+a", {
+  pi.registerShortcut("ctrl+shift+r", {
     description: "Toggle autorouter",
     handler: async (ctx: any) => setEnabled(!deps.config.enabled, ctx),
   });

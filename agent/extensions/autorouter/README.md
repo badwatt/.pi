@@ -117,7 +117,7 @@ Other subcommands:
 |---|---|
 | `/autorouter status` | Enabled state, chains, current phase and the task's token ledger |
 | `/autorouter on` / `off` | Enable or disable (disabling restores your model) |
-| `Ctrl+Shift+A` | Toggle autorouter; disabling restores your model and reports the new state |
+| `Ctrl+Shift+R` | Toggle autorouter; disabling restores your model and reports the new state |
 | `/autorouter boss <provider/model>` | Put a model at the head of the boss chain |
 | `/autorouter worker <provider/model>` | Same for the worker chain |
 | `/autorouter cancel` | Discard a parked task (after an abort or a boss question) |
