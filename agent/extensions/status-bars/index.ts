@@ -352,13 +352,34 @@ export default function(pi: ExtensionAPI): void {
     state.agentStartMs = 0;
     requestRender();
   });
+  /**
+   * Repaint now, and again while an extension's own fetch is still in the air.
+   *
+   * usage-bars publishes its gauges with `setStatus` *after* an HTTP call, and on a
+   * real network that lands well after the turn's last paint — the bars then showed
+   * the previous provider until the next keypress forced a frame. The renders are
+   * cheap (the TUI coalesces them and cached components return the same lines), and
+   * three per turn covers a slow endpoint without a permanent fast timer.
+   */
+  const repaintSoon = (): void => {
+    requestRender();
+    state.usageTui?.requestRender?.();
+    for (const delay of [400, 1200, 3000]) {
+      setTimeout(() => {
+        requestRender();
+        state.usageTui?.requestRender?.();
+      }, delay);
+    }
+  };
+
   pi.on("turn_end", (event) => {
-    if (event.message.role === "assistant") requestRender();
+    if (event.message.role === "assistant") repaintSoon();
   });
   pi.on("model_select", (event) => {
     state.model = (event.model as ModelRef | null) ?? null;
-    requestRender();
+    repaintSoon();
   });
+  pi.on("after_provider_response", () => repaintSoon());
   // Pi repaints its own separator lines when the level changes. The rule under the
   // top bar is drawn by a different component in the same frame, so it must be asked
   // to repaint too — otherwise it kept the previous colour for one frame, which reads
