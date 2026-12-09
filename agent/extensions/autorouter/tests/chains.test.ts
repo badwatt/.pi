@@ -338,3 +338,42 @@ test("a dead end caused by dropped models names the way back", () => {
   assert.equal(dead?.reason, "discarded");
   assert.match(dead!.text, /were dropped after failing this session: b\/two — \/autorouter reset brings them back$/);
 });
+
+test("a dropped model is never described as recovering on a timer", () => {
+  const now = 1_000_000;
+  const pair = [
+    { provider: "a", model: "one", priority: 1 },
+    { provider: "b", model: "two", priority: 2 },
+  ];
+  // The ordinary case after a failover: markFailed sets a cooldown AND the drop,
+  // so the entry is both cooling and dropped. Telling the user it "recovers in N
+  // min" promises something the drop does not allow.
+  const cooldowns = new Map();
+  markFailed(cooldowns, "b", "two", now, "429");
+  const dead = explainDeadEnd(pair, "a/one", "worker", {
+    find: knownAll,
+    now,
+    cooldowns,
+    discarded: new Set(["b/two"]),
+  });
+  assert.equal(dead?.reason, "discarded");
+  assert.doesNotMatch(dead!.text, /recovers in/);
+  assert.match(dead!.text, /\/autorouter reset brings them back$/);
+
+  // A cooling model that was not dropped is still described as cooling.
+  const mixed = [{ provider: "a", model: "one", priority: 1 },
+                 { provider: "b", model: "two", priority: 2 },
+                 { provider: "c", model: "three", priority: 3 }];
+  const coolingTwo = new Map();
+  markFailed(coolingTwo, "b", "two", now, "429");
+  markFailed(coolingTwo, "c", "three", now, "429");
+  const out = explainDeadEnd(mixed, "a/one", "worker", {
+    find: knownAll,
+    now,
+    cooldowns: coolingTwo,
+    discarded: new Set(["c/three"]),
+  });
+  assert.equal(out?.reason, "cooling");
+  assert.match(out!.text, /b\/two recovers in/);
+  assert.doesNotMatch(out!.text, /c\/three/);
+});

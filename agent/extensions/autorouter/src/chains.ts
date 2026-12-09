@@ -334,7 +334,21 @@ export function explainDeadEnd(
     };
   }
 
-  const cooling = others
+  // A drop is permanent for the session, so it outranks any clock: `markFailed`
+  // always sets a cooldown next to the drop, and describing that as "recovers in N
+  // min" promises a return that will not happen.
+  const dropped = others.filter((ref) => deps.discarded?.has(modelKey(ref.provider, ref.model)));
+  const live = others.filter((ref) => !deps.discarded?.has(modelKey(ref.provider, ref.model)));
+  if (live.length === 0) {
+    return {
+      reason: "discarded",
+      text: `the other ${role} model(s) were dropped after failing this session: ${dropped
+        .map(refLabel)
+        .join(", ")} — /autorouter reset brings them back`,
+    };
+  }
+
+  const cooling = live
     .map((ref) => ({ ref, entry: deps.cooldowns?.get(modelKey(ref.provider, ref.model)) }))
     .filter((item): item is { ref: ModelRef; entry: CooldownEntry } =>
       !!item.entry && item.entry.until > deps.now,
@@ -357,20 +371,9 @@ export function explainDeadEnd(
       text: `every other ${role} model is cooling down — ${refLabel(soonest.ref)} recovers in ${minutes} min`,
     };
   }
-  // Dropped for the session, not waiting for a clock: only the user can bring
-  // them back, so saying "wait" here would be a lie.
-  const dropped = others.filter((ref) => deps.discarded?.has(modelKey(ref.provider, ref.model)));
-  if (dropped.length > 0) {
-    return {
-      reason: "discarded",
-      text: `the other ${role} model(s) were dropped after failing this session: ${dropped
-        .map(refLabel)
-        .join(", ")} — /autorouter reset brings them back`,
-    };
-  }
   return {
     reason: "uncatalogued",
-    text: `the other ${role} chain entries are not in pi's model catalog: ${others
+    text: `the other ${role} chain entries are not in pi's model catalog: ${live
       .map(refLabel)
       .join(", ")}`,
   };
