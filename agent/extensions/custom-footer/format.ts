@@ -85,6 +85,21 @@ export const shortenCwd = (cwd: string): string => {
   return parts.length > CWD_SEGMENTS ? parts.slice(-CWD_SEGMENTS).join("/") : cwd;
 };
 
+/**
+ * The branch mark: a Nerd Font glyph (U+E0A0), not an emoji and not `⎇`.
+ *
+ * `⎇` is a technical key symbol drawn from the monospaced font, so it came out
+ * tiny next to `◆` and `⌂`; the herb emoji was too wide. U+E0A0 is the Powerline
+ * branch mark most prompts use, and it needs a Nerd Font to render — with a plain
+ * font it shows as a box, and `U+F418` (Font Awesome git branch) or `U+F126` (the
+ * git logo) are the alternatives.
+ */
+export const BRANCH_MARK = String.fromCodePoint(0xe0a0);
+
+/** `branch` in accent, behind the branch mark. */
+export const renderBranch = (theme: Theme, branch: string): string =>
+  theme.fg("accent", `${BRANCH_MARK} ${branch}`);
+
 export const contextPercentColor = (percent: number): ContextColor =>
   percent >= PCT_ERROR ? "error" : percent >= PCT_WARNING ? "warning" : "success";
 

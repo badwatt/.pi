@@ -19,6 +19,8 @@ import {
   renderModelSlot,
   renderRouterStatus,
   renderTokenStats,
+  BRANCH_MARK,
+  renderBranch,
   contextBar,
   resolveModel,
   shortenCwd,
@@ -51,6 +53,13 @@ test("resolveModel merges current with fallback", () => {
   assert.deepEqual(resolveModel(null, { id: "f", provider: "p" }), { id: "f", provider: "p" });
   assert.deepEqual(resolveModel({ id: "m" }, { id: "f", provider: "p" }), { id: "m", provider: "p" });
   assert.deepEqual(resolveModel(null, null), { id: "no-model", provider: undefined });
+});
+
+test("the branch segment shows the Nerd Font mark, by codepoint", () => {
+  // U+E0A0: a single character from the Private Use Area, so it is asserted by
+  // codepoint. The emoji and `⎇` were both wrong for different reasons.
+  assert.equal(BRANCH_MARK, String.fromCodePoint(0xe0a0));
+  assert.equal(renderBranch(theme, "main"), `[accent:${BRANCH_MARK} main]`);
 });
 
 test("shortenCwd keeps the last two segments", () => {

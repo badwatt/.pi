@@ -23,6 +23,7 @@ import {
   parseRouterStatus,
   renderModel,
   renderModelSlot,
+  renderBranch,
   renderRouterStatus,
   renderTokenStats,
   resolveModel,
@@ -126,7 +127,7 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         ];
 
         const branch = data.getGitBranch();
-        if (branch) segments.push(theme.fg("accent", `⎇ ${branch}`));
+        if (branch) segments.push(renderBranch(theme, branch));
 
         // The router label is already in the model slot, so it is not repeated.
         // Each remaining status carries its own colour; the agentmemory marker is
