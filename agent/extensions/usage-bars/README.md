@@ -17,8 +17,27 @@ below; everything else in them is unchanged.
 | `DEFAULT_OPENCODE_GO_USAGE_ENDPOINT`, `UsageEndpoints.opencodeGo`, `PI_OPENCODE_GO_USAGE_ENDPOINT` override | `core.ts` |
 | `extractOpenCodeGoUsageFromPayload`, `fetchOpenCodeGoUsage` | `core.ts` |
 | `"opencode-go"` in `ProviderKey`, `PiProviderId`, `PROVIDER_HOSTS`, `providerFromId`, `providerToPiProviderId`, `fetchAllUsages` | `core.ts` |
-| The provider in `PROVIDERS`, its label, and its dispatch case | `index.ts` |
+| `monthly`, `monthlyLabel`, `monthlyResetsAt`, `monthlyResetsIn` on `UsageData` (a third window) | `core.ts` |
+| The provider in `PROVIDERS`, its label, its dispatch case, the `30d` lane and the panel's monthly row | `index.ts` |
 | `tests/opencode-go.test.ts` | new |
+
+**A footer gauge that matches `pi-ollama-cloud`**, so every provider reads the
+same way. Upstream drew an eight-cell `████░░░░` with no edges, labelled the lanes
+`S`/`W`, and appended `⟳ resets in …` twice; the footer now draws
+ten cells between edge markers with the window length as the label, and the reset
+countdowns live in `/usage` only:
+
+```
+5h ▕████░░░░░░▏ 42%  7d ▕█░░░░░░░░░▏ 12%  30d ▕░░░░░░░░░░▏ 7%
+```
+
+Filled cells are `floor(percent / 10)`, the same rounding `pi-ollama-cloud` uses.
+The provider name left the status line for the same reason it is absent there: the
+footer already names the model, and `/usage` keeps the label on each row.
+
+**Consequence of the third lane**: OpenCode Go is the provider that reports a
+30-day window, so its monthly figure is a lane of its own instead of the notice
+line it was in the first iteration of this change.
 
 The data comes from OpenCode's own usage endpoint,
 `GET https://opencode.ai/zen/go/v1/usage` (merged upstream in

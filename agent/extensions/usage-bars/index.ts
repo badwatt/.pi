@@ -299,6 +299,10 @@ class UsageSelectorComponent extends Container implements Focusable {
         : "";
       const sessionLabel = (item.data.sessionLabel ?? "Session").slice(0, 9).padEnd(10);
       const weeklyLabel = (item.data.weeklyLabel ?? "Weekly").slice(0, 9).padEnd(10);
+      const monthlyReset = item.data.monthlyResetsIn
+        ? theme.fg("dim", `  resets in ${item.data.monthlyResetsIn}`)
+        : "";
+      const monthlyLabel = (item.data.monthlyLabel ?? "Monthly").slice(0, 9).padEnd(10);
 
       if (!item.data.quotaHidden) {
         if (!item.data.sessionHidden) {
@@ -317,6 +321,15 @@ class UsageSelectorComponent extends Container implements Focusable {
               theme.fg(colorForPercent(weekly), formatPercent(item.data.weekly).padStart(4)) +
               (item.data.weeklyQuota ? theme.fg("muted", `  ${formatQuota(item.data.weeklyQuota)}`) : "") +
               weeklyReset,
+            0,
+            0,
+          ));
+        }
+        if (item.data.monthly !== undefined) {
+          this.listContainer.addChild(new Text(
+            indent + theme.fg("muted", monthlyLabel) + this.renderBar(clampPercent(item.data.monthly)) + " " +
+              theme.fg(colorForPercent(clampPercent(item.data.monthly)), formatPercent(item.data.monthly).padStart(4)) +
+              monthlyReset,
             0,
             0,
           ));
@@ -535,10 +548,14 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
 
   const renderBar = (theme: Theme, value: number) => {
     const percent = clampPercent(value);
-    const width = 8;
-    const filled = Math.round((percent / 100) * width);
-    return theme.fg(colorForPercent(percent), "█".repeat(filled)) +
-      theme.fg("dim", "░".repeat(width - filled));
+    // Same gauge as pi-ollama-cloud, so every provider's bar reads alike: ten
+    // cells between edge markers, filled from the left.
+    const width = 10;
+    const filled = Math.min(Math.max(Math.floor(percent / 10), 0), width);
+    return theme.fg(colorForPercent(percent), "▕") +
+      theme.fg(colorForPercent(percent), "█".repeat(filled)) +
+      theme.fg("dim", "░".repeat(width - filled)) +
+      theme.fg(colorForPercent(percent), "▏");
   };
 
   function updateStatus(): void {
@@ -581,30 +598,35 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
 
     const session = clampPercent(data.session);
     const weekly = clampPercent(data.weekly);
+    // Window names are what the user reads, so they say the length: 5h, 7d, 30d.
+    // Reset countdowns moved to `/usage` — the bar is the glanceable view, and a
+    // footer that also spells out "resets in 4d 6h" twice is unreadable.
     const sessionPrefix = data.sessionLabel === "5-hour"
-      ? "5h "
+      ? "5h"
       : data.sessionLabel === "Interval"
-        ? "I "
+        ? "int"
         : data.sessionLabel === "Key limit"
-          ? "L "
-          : "S ";
+          ? "key"
+          : "s";
     const quotaLanes: string[] = [];
     if (!data.sessionHidden) {
       quotaLanes.push(
-        theme.fg("muted", sessionPrefix) + renderBar(theme, session) + " " + renderPercent(theme, data.session) +
-          (data.sessionQuota ? theme.fg("muted", ` ${formatQuota(data.sessionQuota, true)}`) : "") +
-          (data.sessionResetsIn ? theme.fg("dim", ` ⟳ ${data.sessionResetsIn}`) : ""),
+        theme.fg("muted", `${sessionPrefix} `) + renderBar(theme, session) + " " + renderPercent(theme, data.session) +
+          (data.sessionQuota ? theme.fg("muted", ` ${formatQuota(data.sessionQuota, true)}`) : ""),
       );
     }
     if (!data.weeklyHidden) {
       quotaLanes.push(
-        theme.fg("muted", "W ") + renderBar(theme, weekly) + " " + renderPercent(theme, data.weekly) +
-          (data.weeklyQuota ? theme.fg("muted", ` ${formatQuota(data.weeklyQuota, true)}`) : "") +
-          (data.weeklyResetsIn ? theme.fg("dim", ` ⟳ ${data.weeklyResetsIn}`) : ""),
+        theme.fg("muted", "7d ") + renderBar(theme, weekly) + " " + renderPercent(theme, data.weekly) +
+          (data.weeklyQuota ? theme.fg("muted", ` ${formatQuota(data.weeklyQuota, true)}`) : ""),
+      );
+    }
+    if (data.monthly !== undefined) {
+      quotaLanes.push(
+        theme.fg("muted", "30d ") + renderBar(theme, data.monthly) + " " + renderPercent(theme, data.monthly),
       );
     }
     const status =
-      theme.fg("dim", `${label} `) +
       quotaLanes.join(" ") +
       (data.accountBalance ? theme.fg("muted", ` · ${formatAccountBalance(data.accountBalance)}`) : "") +
       (data.accountSpend?.monthly === undefined

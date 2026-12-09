@@ -37,8 +37,10 @@ test("the three windows land where the status bar can show them", () => {
   assert.equal(usage.sessionLabel, "5-hour");
   assert.equal(usage.weekly, 12);
   assert.equal(usage.weeklyLabel, "Weekly");
-  // The monthly window travels in the notice line instead of being dropped.
-  assert.match(usage.notice ?? "", /^Monthly 7% · resets /);
+  // The monthly window has a lane of its own: the status bar draws three.
+  assert.equal(usage.monthly, 7);
+  assert.equal(usage.monthlyLabel, "Monthly");
+  assert.equal(usage.notice, undefined, "the monthly window is not a notice any more");
   // Resets are absolute in the payload and hydrated into "in N" text.
   assert.equal(usage.sessionResetsAt, "2026-12-09T20:30:00Z");
   assert.ok(usage.sessionResetsIn, "the 5-hour reset must become a countdown");

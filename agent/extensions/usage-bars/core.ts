@@ -77,6 +77,15 @@ export interface UsageData {
   extraLimit?: number;
   sessionLabel?: string;
   weeklyLabel?: string;
+  /**
+   * Third window, for providers that report one (OpenCode Go's 30-day window).
+   * Undefined means the provider has no such window and no lane is drawn; it is
+   * not the same as 0%.
+   */
+  monthly?: number;
+  monthlyLabel?: string;
+  monthlyResetsAt?: string;
+  monthlyResetsIn?: string;
   sessionHidden?: boolean;
   weeklyHidden?: boolean;
   notice?: string;
@@ -507,6 +516,8 @@ function hydrateUsageResets(usage: UsageData, nowMs = Date.now()): UsageData {
     ...usage,
     sessionResetsIn: usage.sessionResetsAt ? formatResetsAt(usage.sessionResetsAt, nowMs) : usage.sessionResetsIn,
     weeklyResetsIn: usage.weeklyResetsAt ? formatResetsAt(usage.weeklyResetsAt, nowMs) : usage.weeklyResetsIn,
+    monthlyResetsIn:
+      usage.monthlyResetsAt ? formatResetsAt(usage.monthlyResetsAt, nowMs) : usage.monthlyResetsIn,
   };
 }
 
@@ -867,13 +878,9 @@ export function extractOpenCodeGoUsageFromPayload(payload: unknown, nowMs = Date
     weeklyHidden: !weekly,
     sessionResetsAt: rolling?.resetsAt,
     weeklyResetsAt: weekly?.resetsAt,
-    ...(monthly
-      ? {
-          notice:
-            `Monthly ${Math.round(monthly.percent)}%` +
-            (monthly.resetsAt ? ` · resets ${formatResetsAt(monthly.resetsAt, nowMs)}` : ""),
-        }
-      : {}),
+    // A third lane of its own: OpenCode Go is the provider that has one, and the
+    // status bar already draws two, so squeezing it into a notice hid it.
+    ...(monthly ? { monthly: monthly.percent, monthlyLabel: "Monthly", monthlyResetsAt: monthly.resetsAt } : {}),
   }, nowMs);
 }
 

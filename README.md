@@ -17,7 +17,7 @@ npm i -g @earendil-works/pi-coding-agent
 | [pierre-diffs](agent/extensions/pierre-diffs/) | `edit`/`write` diffs in [@pierre/diffs](https://diffs.com) style: auto/split/unified, bars/classic/none indicators, tinted lines, word-level emphasis, hunk separators | `/diffs` |
 | [autorouter](agent/extensions/autorouter/) | Boss/worker router: a decision model picks the role, the boss plans and reviews, the worker implements; an optional cheaper `reviewer` chain, an explicit unverified-work handoff, per-model effort levels, dollar cost against a savings baseline, proportional failover cooldowns, scoped diffs, and an hjkl-driven config menu | `/autorouter`, `Ctrl+Shift+R` |
 | [ollama-clef](agent/extensions/ollama-clef/) | Registers Ollama Cloud's Clef (`clef:27b`) as a Pi decision model, usable as the ShiftRouter judge | — |
-| [usage-bars](agent/extensions/usage-bars/) | Footer quota/balance/spend bars and a `/usage` panel for the active provider. Vendored from `@hk_net/pi-usage-bars` 0.8.0 (MIT) so it can be edited, plus **OpenCode Go** support (`opencode-go`) from OpenCode's own usage endpoint | `/usage` |
+| [usage-bars](agent/extensions/usage-bars/) | Footer quota/balance/spend bars and a `/usage` panel for the active provider, drawn as `5h ▕████░░░░░░▏ 42% · 7d ▕█░░░░░░░░░▏ 12% · 30d …` (ten cells between `▕ ▏`, like `pi-ollama-cloud`; resets live in `/usage`). Vendored from `@hk_net/pi-usage-bars` 0.8.0 (MIT) so it can be edited, plus **OpenCode Go** support (`opencode-go`) from OpenCode's own usage endpoint, including its 30-day window | `/usage` |
 | [extension-settings](agent/utils/extension-settings/) | Shared utility module for persisting extension state in `settings.json` | — |
 
 ## Packages
