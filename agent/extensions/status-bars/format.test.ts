@@ -20,6 +20,7 @@ import {
   renderRouterStatus,
   renderTokenStats,
   renderTopBar,
+  renderRule,
   BRANCH_MARK,
   renderBranch,
   contextBar,
@@ -85,6 +86,17 @@ test("outputTokens normalizes non-finite and missing values", () => {
   assert.equal(outputTokens({ output: "3" }), 3);
   assert.equal(outputTokens({ output: "nope" }), 0);
   assert.equal(outputTokens(undefined), 0);
+});
+
+test("the rule under the top bar takes its colour from the thinking level", () => {
+  // Same colour as the `◆` that marks the bottom bar's model: one widget, one
+  // accent. The line spans the full width so it cannot look like stray glyphs.
+  assert.equal(renderRule(theme, "high", 4), "[warning:────]");
+  assert.equal(renderRule(theme, "medium", 3), "[accent:───]");
+  assert.equal(renderRule(theme, "low", 2), "[dim:──]");
+  assert.equal(renderRule(theme, "off", 2), "[muted:──]");
+  // A zero-width terminal asks for nothing, not for a negative repeat.
+  assert.equal(renderRule(theme, "high", 0), "[warning:]");
 });
 
 test("renderModel with and without provider", () => {

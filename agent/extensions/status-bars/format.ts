@@ -287,5 +287,14 @@ export const displayPercent = (percent: number): string => {
   return `${Math.round(Math.min(100, Math.max(0, percent)))}%`;
 };
 
+/**
+ * A full-width rule under the top bar, in the same colour as the `◆` that marks the
+ * bottom bar's model — the thinking level. Two bars without a rule read as one block
+ * with the transcript; the line is what separates them, and taking the marker's
+ * colour keeps the two bars visibly from the same widget.
+ */
+export const renderRule = (theme: Theme, thinking: string, width: number): string =>
+  theme.fg(thinkingColor(thinking), "─".repeat(Math.max(0, Math.floor(width))));
+
 export const renderTokenStats = (theme: Theme, percent: number): string =>
   theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)}  ${displayPercent(percent)}`);
