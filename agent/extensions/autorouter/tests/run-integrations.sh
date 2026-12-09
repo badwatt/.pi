@@ -25,6 +25,7 @@ TESTS=(
   noop-escalation
   classifier-context
   model-switch
+  retry-takeover
   answer-verdict
 )
 

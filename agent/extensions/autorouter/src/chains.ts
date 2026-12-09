@@ -100,7 +100,12 @@ export function detectFailoverError(message: string | undefined | null): string 
     return "429";
   }
   if (/unsupported[_ -]?model|model[_ -]?not[_ -]?found/i.test(text)) return "unsupported_model";
-  const status = text.match(/(?:error|http|status|code)[^\n]{0,12}\b(429|402|50[0-9]|51[0-9]|52[0-9])\b/i);
+  const status = text.match(/(?:error|http|status|code)[^\n]{0,12}\b(429|402|50[0-9]|51[0-9]|52[0-9])\b/i) ??
+    // The other way round: `<code> status code (no body)`, which is how pi
+    // reports a provider error whose response had no body. That form was not
+    // recognised, so a bare 429 never failed over and pi spent all three of its
+    // retries on the same dead model.
+    text.match(/\b(429|402|50[0-9]|51[0-9]|52[0-9])[ -]?status\s+code\b/i);
   return status ? status[1]! : null;
 }
 

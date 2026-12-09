@@ -239,3 +239,19 @@ test("a limit is never increased", () => {
   const capped = capOutputTokens(payload, { contextWindow: 1_000_000, estimatedInput: 1000, margin: 65_536, floor: 1024 });
   assert.equal(capped, payload);
 });
+
+test("a bare status code is a status code, whichever way round it is written", () => {
+  // pi reports a provider error with an empty body as "<code> status code (no body)".
+  // That form was missed, so a bare 429 never failed over and pi spent its own
+  // retries on the same model.
+  assert.equal(detectFailoverError("429 status code (no body)"), "429");
+  assert.equal(detectFailoverError("503 status code (no body)"), "503");
+  assert.equal(detectFailoverError("Request failed with status code 429"), "429");
+  // The leading-number form must not turn ordinary text into a wall: a token
+  // count or a line number is not a status.
+  assert.equal(detectFailoverError("429 tokens remaining"), null);
+  assert.equal(detectFailoverError("line 429 failed"), null);
+  // Context overflow still owns its own path.
+  assert.equal(retryFailoverCode("429 status code (no body)"), "429");
+  assert.equal(retryFailoverCode("maximum context length is 8192 tokens"), null);
+});
