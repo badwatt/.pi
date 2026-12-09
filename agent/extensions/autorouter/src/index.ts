@@ -97,6 +97,14 @@ interface Runtime {
   configPath: string;
   state: AutoState;
   cooldowns: Cooldowns;
+  /**
+   * Models dropped for the rest of the session after failing a failover.
+   *
+   * A cooldown expires, so the router went back to the model that failed as soon
+   * as the backoff ran out. This keeps it on the model that works until `/reload`
+   * (or `/autorouter reset`), which is what the user asked for.
+   */
+  discarded: Set<string>;
   /** Classifiers benched after a failed decision call, so a dead one is not re-asked. */
   decisionCooldowns: DecisionCooldowns;
   /** The session's own tools, restored when autorouter is not driving. */
@@ -176,6 +184,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     configPath: "",
     state: createState(2),
     cooldowns: new Map(),
+    discarded: new Set(),
     decisionCooldowns: new Map(),
     baselineTools: [],
     retryQueued: false,
@@ -401,6 +410,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     const deps = {
       find: (provider: string, modelId: string) => reg?.find?.(provider, modelId),
       cooldowns: rt.cooldowns,
+      discarded: rt.discarded,
       now: now(),
       skip,
     };
@@ -438,6 +448,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     return nextInChain(expandPiDefault(rt.config[role].models, rt.piDefaults), failed, {
       find: (provider, modelId) => reg?.find?.(provider, modelId),
       cooldowns: rt.cooldowns,
+      discarded: rt.discarded,
       now: now(),
       skip: failed,
     });
@@ -455,6 +466,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     const dead = explainDeadEnd(expandPiDefault(rt.config[role].models, rt.piDefaults), failed, role, {
       find: (provider, modelId) => reg?.find?.(provider, modelId),
       cooldowns: rt.cooldowns,
+      discarded: rt.discarded,
       now: now(),
       skip: failed,
     });
@@ -582,6 +594,9 @@ export default function autorouter(pi: ExtensionAPI): void {
       const code = retryFailoverCode(request.failed.message?.errorMessage);
       if (code && failed) {
         markFailed(rt.cooldowns, failed.provider, failed.id, now(), code);
+        // Dropped for the session, not just benched: the router must not go back
+        // to it when its backoff expires.
+        rt.discarded.add(modelKey(failed.provider, failed.id));
         log(`${role} ${failed.provider}/${failed.id} failed (${code}) on retry — cooling down`);
         const replacement = nextRole(role, modelKey(failed.provider, failed.id), ctx);
         if (replacement) {
@@ -676,6 +691,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.statusBar = rt.config.ux.statusBar;
     rt.log = rt.config.ux.log;
     rt.cooldowns = new Map();
+    rt.discarded = new Set();
     rt.decisionCooldowns = new Map();
     // A restart mid-task leaves the worker as `ctx.model`; prefer the model
     // parked before the task started, and always consume the file.
@@ -1079,6 +1095,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       const code = detectFailoverError(failure.message);
       if (current && code) {
         markFailed(rt.cooldowns, current.provider, current.modelId, now(), code);
+        rt.discarded.add(modelKey(current.provider, current.modelId));
         log(`${role} ${current.provider}/${current.modelId} failed (${code}) — cooling down`);
         const replacement = nextRole(role, current.modelId, ctx);
         if (replacement && !rt.retryQueued) {
@@ -1496,6 +1513,11 @@ export default function autorouter(pi: ExtensionAPI): void {
     },
     get piDefaults() {
       return rt.piDefaults;
+    },
+    resetFailover() {
+      rt.cooldowns = new Map();
+      rt.discarded = new Set();
+      rt.decisionCooldowns = new Map();
     },
     registry,
     baselinePricing,

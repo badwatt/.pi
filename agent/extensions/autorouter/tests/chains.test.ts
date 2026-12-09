@@ -305,3 +305,36 @@ test("no dead end when failover does have somewhere to go", () => {
   assert.equal(explainDeadEnd(pair, "a/one", "worker", { now }), null);
   assert.equal(explainDeadEnd([], "a/one", "worker", { find: knownAll, now })?.reason, "single");
 });
+
+test("a model dropped for the session is not chosen when its cooldown expires", () => {
+  const now = 1_000_000;
+  const pair = [
+    { provider: "a", model: "one", priority: 1 },
+    { provider: "b", model: "two", priority: 2 },
+  ];
+  const cooldowns = new Map();
+  const discarded = new Set(["a/one"]);
+  // Its bench has long expired: a cooldown alone would let it back in.
+  markFailed(cooldowns, "a", "one", now - 10 * 60 * 60_000, "429");
+  const picked = resolveChain(pair, { find: knownAll, cooldowns, discarded, now });
+  assert.deepEqual(picked.map((m) => m.modelId), ["two"], "the dropped head must stay out");
+
+  // With nothing healthy left, the probe may still reach it: one request that
+  // might recover beats refusing to work at all.
+  const all = resolveChain(pair, { find: knownAll, cooldowns, discarded: new Set(["a/one", "b/two"]), now });
+  assert.deepEqual(all, []);
+  const probe = nextToRecover(pair, { find: knownAll, cooldowns, discarded: new Set(["a/one", "b/two"]), now });
+  assert.equal(probe?.modelId, "one", "the soonest-recovering entry is worth one probe");
+});
+
+test("a dead end caused by dropped models names the way back", () => {
+  const now = 1_000_000;
+  const pair = [
+    { provider: "a", model: "one", priority: 1 },
+    { provider: "b", model: "two", priority: 2 },
+  ];
+  // No cooldown at all: the only reason there is nowhere to go is the drop.
+  const dead = explainDeadEnd(pair, "a/one", "worker", { find: knownAll, now, discarded: new Set(["b/two"]) });
+  assert.equal(dead?.reason, "discarded");
+  assert.match(dead!.text, /were dropped after failing this session: b\/two — \/autorouter reset brings them back$/);
+});

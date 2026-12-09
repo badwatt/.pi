@@ -192,6 +192,15 @@ export interface ChainDeps {
   /** pi's registry: a model missing here cannot be switched to. */
   find?: (provider: string, modelId: string) => unknown;
   cooldowns?: Cooldowns;
+  /**
+   * Models dropped for the rest of the session after failing a failover.
+   *
+   * A cooldown is a guess that expires; this is a decision that does not. It
+   * keeps the router on the model that works instead of going back to the head of
+   * the chain every time a backoff runs out. Only `nextToRecover` may reach a
+   * dropped model, and only when nothing else is usable.
+   */
+  discarded?: ReadonlySet<string>;
   now: number;
   /** Skip one model, e.g. the one that just failed. */
   skip?: string;
@@ -206,6 +215,7 @@ export function resolveChain(models: ModelRef[] | undefined, deps: ChainDeps): R
     if (!ref?.provider || !ref?.model) continue;
     const key = modelKey(ref.provider, ref.model);
     if (deps.skip === key) continue;
+    if (deps.discarded?.has(key)) continue;
     if (isCooling(deps.cooldowns, ref.provider, ref.model, deps.now)) continue;
     try {
       if (deps.find(ref.provider, ref.model)) {
@@ -243,13 +253,22 @@ export function firstInChain(models: ModelRef[] | undefined, deps: ChainDeps): R
  */
 export function nextToRecover(models: ModelRef[] | undefined, deps: ChainDeps): RoleModel | null {
   if (!models?.length || !deps.find) return null;
+  // A dropped model is still probed here: this runs only when no usable entry is
+  // left, and one request that might recover beats refusing to work at all.
   let best: { ref: ModelRef; until: number } | null = null;
   for (const ref of models) {
     if (!ref?.provider || !ref?.model) continue;
-    if (deps.skip === modelKey(ref.provider, ref.model)) continue;
-    const entry = deps.cooldowns?.get(modelKey(ref.provider, ref.model));
-    if (!entry || entry.code === "402") continue;
-    if (!best || entry.until < best.until) best = { ref, until: entry.until };
+    const key = modelKey(ref.provider, ref.model);
+    if (deps.skip === key) continue;
+    const entry = deps.cooldowns?.get(key);
+    // A dropped model may have no cooldown left: the probe that reached it got a
+    // 2xx and cleared the bench, while the drop stands. Without this the role has
+    // no reachable model at all and the task stalls in the phase that needs it.
+    const dropped = deps.discarded?.has(key) === true;
+    if (!entry && !dropped) continue;
+    if (entry?.code === "402") continue;
+    const until = entry ? entry.until : deps.now;
+    if (!best || until < best.until) best = { ref, until };
   }
   if (!best) return null;
   try {
@@ -273,7 +292,7 @@ export function nextInChain(
   return firstInChain(models, { ...deps, skip: failed });
 }
 
-export type DeadEndReason = "single" | "billing" | "cooling" | "uncatalogued";
+export type DeadEndReason = "single" | "billing" | "cooling" | "uncatalogued" | "discarded";
 
 export interface DeadEnd {
   reason: DeadEndReason;
@@ -336,6 +355,17 @@ export function explainDeadEnd(
     return {
       reason: "cooling",
       text: `every other ${role} model is cooling down — ${refLabel(soonest.ref)} recovers in ${minutes} min`,
+    };
+  }
+  // Dropped for the session, not waiting for a clock: only the user can bring
+  // them back, so saying "wait" here would be a lie.
+  const dropped = others.filter((ref) => deps.discarded?.has(modelKey(ref.provider, ref.model)));
+  if (dropped.length > 0) {
+    return {
+      reason: "discarded",
+      text: `the other ${role} model(s) were dropped after failing this session: ${dropped
+        .map(refLabel)
+        .join(", ")} — /autorouter reset brings them back`,
     };
   }
   return {

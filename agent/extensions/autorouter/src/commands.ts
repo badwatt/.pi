@@ -34,6 +34,8 @@ export interface CommandDeps {
   /** Whether the effort verdicts held up, per session. */
   get accuracy(): Accuracy;
   get piDefaults(): PiDefaults | null;
+  /** Drop every cooldown and every sticky failure: the chains start over. */
+  resetFailover(): void;
   registry(ctx: any): ModelRegistryLike | undefined;
   /** Price list of the model this task would have run on without the router. */
   baselinePricing(ctx: any): Pricing | null;
@@ -168,9 +170,9 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
   }
 
   pi.registerCommand("autorouter", {
-    description: "autorouter: configuration menu (no args), status, on/off, boss/model, worker/model, cancel",
+    description: "autorouter: configuration menu (no args), status, on/off, boss/model, worker/model, reset, cancel",
     getArgumentCompletions: (prefix: string) => {
-      const cmds = ["config", "status", "on", "off", "boss", "worker", "cancel"].filter((c) => c.startsWith(prefix.trim()));
+      const cmds = ["config", "status", "on", "off", "boss", "worker", "reset", "cancel"].filter((c) => c.startsWith(prefix.trim()));
       return cmds.length ? cmds.map((c) => ({ value: c, label: c })) : null;
     },
     handler: async (args: string, ctx: any) => {
@@ -210,6 +212,16 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
       }
       if (arg === "on" || arg === "off") {
         await setEnabled(arg === "on", ctx);
+        return;
+      }
+      if (arg === "reset") {
+        // The way back without `/reload`: a model dropped by a failover stays
+        // dropped for the session, so the user needs an escape that does not cost
+        // them the conversation.
+        deps.resetFailover();
+        deps.updateStatus(ctx);
+        deps.log("chains reset — every cooldown and sticky failure cleared");
+        ctx.ui.notify("autorouter: chains reset — every model is eligible again", "info");
         return;
       }
       if (arg === "cancel") {
