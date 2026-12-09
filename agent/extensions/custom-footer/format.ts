@@ -97,13 +97,14 @@ export const renderModel = (theme: Theme, model: ModelRef, thinking: string): st
 
 // ── Router status in the model slot ────────────────────────────────────
 
-/** The three phases autorouter drives, as it names them in its own label. */
-export type RouterRole = "plan" | "work" | "review";
+/** The three roles autorouter drives, plus answering: its label names the phase. */
+export type RouterRole = "plan" | "work" | "review" | "answer";
 
-const ROUTER_COLORS: Record<RouterRole, "accent" | "success" | "warning"> = {
+const ROUTER_COLORS: Record<RouterRole, "accent" | "success" | "warning" | "dim"> = {
   plan: "accent",
   work: "success",
   review: "warning",
+  answer: "dim",
 };
 
 /**
@@ -115,7 +116,7 @@ const ROUTER_COLORS: Record<RouterRole, "accent" | "success" | "warning"> = {
 export const parseRouterStatus = (status: string): { role: RouterRole | null; text: string } => {
   const text = status.trim().replace(/^\[/, "").replace(/\]$/, "").trim();
   // An optional leading emoji, then the phase word: `🧠 plan · astra`.
-  const match = /^(?:\S+\s+)?(plan|work|review)\b/.exec(text);
+  const match = /^(?:\S+\s+)?(plan|work|review|answer)\b/.exec(text);
   const role = (match?.[1] ?? null) as RouterRole | null;
   return { role, text };
 };

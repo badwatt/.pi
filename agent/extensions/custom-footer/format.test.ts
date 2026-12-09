@@ -159,3 +159,14 @@ test("otherStatuses keeps the other extensions and drops the one in the model sl
   assert.deepEqual(otherStatuses([["mcp", "2 servers"]], "autorouter"), ["2 servers"]);
   assert.deepEqual(otherStatuses([["autorouter", "x"]], "autorouter"), []);
 });
+
+test("the answer phase is recognised and shown, not left as a stray label", () => {
+  // autorouter publishes `[💬 answer · model]` when a turn just replies.
+  assert.deepEqual(parseRouterStatus("[💬 answer · astra]"), { role: "answer", text: "💬 answer · astra" });
+  assert.equal(renderRouterStatus(theme, "[💬 answer · astra]"), "[dim:◆] [dim:💬 answer · astra]");
+  // And it takes the model slot like the other phases.
+  assert.equal(
+    renderModelSlot(theme, { id: "gpt", provider: "openai" }, "medium", "[💬 answer · astra]"),
+    "[dim:◆] [dim:💬 answer · astra]",
+  );
+});

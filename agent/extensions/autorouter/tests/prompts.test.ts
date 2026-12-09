@@ -24,8 +24,8 @@ test("the request transcript carries the active role and delegated task", () => 
  * Ceilings: measured with the fixed state below, then rounded up ~5% — tight
  * enough that a careless +100-byte addition to a rule is caught, loose enough
  * for a rewording that keeps the length. Measured 1653 / 855 / 1130 / 926 / 518 /
- * 746 / 390 / 883 bytes (plan, workPlain, workPlan, workNoAskBoss, reviewFailure,
- * reviewChanges, reviewQuestion, reviewPartial).
+ * 746 / 390 / 883 / 495 bytes (plan, workPlain, workPlan, workNoAskBoss, reviewFailure,
+ * reviewChanges, reviewQuestion, reviewPartial, answer).
  */
 const BUDGET = {
   plan: 1_740,
@@ -36,6 +36,7 @@ const BUDGET = {
   reviewChanges: 785,
   reviewQuestion: 410,
   reviewPartial: 930,
+  answer: 520,
 } as const;
 
 const fixedState = () => {
@@ -79,6 +80,7 @@ test("phase instructions stay under their byte budget", () => {
     state.changeSummary = "files: a.ts";
   });
   rendered("reviewQuestion", (state) => { state.phase = "review"; state.reviewReason = "question"; });
+  rendered("answer", (state) => { state.phase = "answer"; });
   rendered("reviewPartial", (state) => {
     state.phase = "review";
     state.reviewReason = "partial";
