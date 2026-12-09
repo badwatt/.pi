@@ -10,16 +10,33 @@ below; everything else in them is unchanged.
 
 ## What is different from upstream 0.8.0
 
-**OpenCode Go (`opencode-go`) support**, which upstream does not have.
+**OpenCode Go (`opencode-go`)** and **Ollama Cloud (`ollama-cloud`)** support,
+which upstream does not have.
 
 | Piece | Where |
 | --- | --- |
 | `DEFAULT_OPENCODE_GO_USAGE_ENDPOINT`, `UsageEndpoints.opencodeGo`, `PI_OPENCODE_GO_USAGE_ENDPOINT` override | `core.ts` |
 | `extractOpenCodeGoUsageFromPayload`, `fetchOpenCodeGoUsage` | `core.ts` |
-| `"opencode-go"` in `ProviderKey`, `PiProviderId`, `PROVIDER_HOSTS`, `providerFromId`, `providerToPiProviderId`, `fetchAllUsages` | `core.ts` |
+| `DEFAULT_OLLAMA_CLOUD_USAGE_ENDPOINT`, `UsageEndpoints.ollamaCloud`, `PI_OLLAMA_CLOUD_USAGE_ENDPOINT` override | `core.ts` |
+| `extractOllamaCloudUsageFromPayload`, `fetchOllamaCloudUsage` | `core.ts` |
+| Both providers in `ProviderKey`, `PiProviderId`, `PROVIDER_HOSTS`, `providerFromId`, `providerToPiProviderId`, `fetchAllUsages` | `core.ts` |
 | `monthly`, `monthlyLabel`, `monthlyResetsAt`, `monthlyResetsIn` on `UsageData` (a third window) | `core.ts` |
-| The provider in `PROVIDERS`, its label, its dispatch case, the `30d` lane and the panel's monthly row | `index.ts` |
-| `tests/opencode-go.test.ts` | new |
+| Both providers in `PROVIDERS`, their labels, their dispatch cases, the `30d` lane and the panel's monthly row | `index.ts` |
+| `tests/opencode-go.test.ts`, `tests/ollama-cloud.test.ts` | new |
+
+Ollama Cloud reports `remaining_percent`, so its numbers are inverted into used —
+`clamp(round(100 - remaining))`, and a non-finite value counts as spent, which is
+what `pi-ollama-cloud` does. A plan with no windows at all falls back to its balance
+against the allowance, shown as a notice instead of a lane.
+
+The balance is deliberately **not** appended to the bar: it pushed the row past the
+right edge and the gauges are what the row is for.
+
+**It owns the Ollama Cloud bar now.** `pi-ollama-cloud` gates its own status on
+`ctx.model?.provider === "ollama-cloud"`, so it turns itself off whenever a router
+drives the session. Its bar is disabled in `agent/ollama-cloud.json`
+(`"usageStatus": false`), which is the supported switch, and this extension draws
+it instead — through the same "follow the model that answered" path as the others.
 
 **Works under a virtual model (autorouter).** `ctx.model` is the session's
 *selection*; while a router drives, it names the router and no quota endpoint

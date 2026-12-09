@@ -29,6 +29,7 @@ import {
   fetchKimiUsage,
   fetchMiniMaxUsage,
   fetchMoonshotBalance,
+  fetchOllamaCloudUsage,
   fetchOpenCodeGoUsage,
   fetchOpenRouterUsage,
   fetchVercelCredits,
@@ -75,6 +76,7 @@ const PROVIDERS: readonly ProviderKey[] = [
   "fireworks",
   "xai",
   "opencode-go",
+  "ollama-cloud",
 ];
 
 const PROVIDER_LABELS: Record<ProviderKey, string> = {
@@ -94,6 +96,7 @@ const PROVIDER_LABELS: Record<ProviderKey, string> = {
   fireworks: "Fireworks",
   xai: "xAI",
   "opencode-go": "OpenCode Go",
+  "ollama-cloud": "Ollama Cloud",
 };
 
 function formatAccountBalance(balance: AccountBalance): string {
@@ -755,6 +758,7 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
       case "fireworks": return fetchFireworksUsage(token, config);
       case "xai": return fetchXaiUsage(token, config);
       case "opencode-go": return fetchOpenCodeGoUsage(token, config);
+      case "ollama-cloud": return fetchOllamaCloudUsage(token, config);
     }
   }
 

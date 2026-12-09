@@ -18,7 +18,8 @@ export type ProviderKey =
   | "vercel"
   | "fireworks"
   | "xai"
-  | "opencode-go";
+  | "opencode-go"
+  | "ollama-cloud";
 export type PiProviderId =
   | "openai-codex"
   | "anthropic"
@@ -35,7 +36,8 @@ export type PiProviderId =
   | "vercel-ai-gateway"
   | "fireworks"
   | "pi-usage-bars-xai-management"
-  | "opencode-go";
+  | "opencode-go"
+  | "ollama-cloud";
 
 export interface AccountBalance {
   amount: number;
@@ -117,6 +119,7 @@ export interface UsageEndpoints {
   fireworksAccountId?: string;
   xaiManagementApi: string;
   opencodeGo: string;
+  ollamaCloud: string;
 }
 
 export interface HeadersLike {
@@ -230,6 +233,13 @@ export const DEFAULT_XAI_MANAGEMENT_API_ENDPOINT = "https://management-api.x.ai"
  * extra to configure.
  */
 export const DEFAULT_OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1/usage";
+/**
+ * Ollama Cloud's balance endpoint: the same one `pi-ollama-cloud` reads.
+ *
+ * Its windows are `remaining_percent`, so this extension converts to used — the
+ * direction every other provider reports.
+ */
+export const DEFAULT_OLLAMA_CLOUD_USAGE_ENDPOINT = "https://ollama.com/api/balance";
 export const XAI_MANAGEMENT_PROVIDER_ID = "pi-usage-bars-xai-management";
 
 export function resolveUsageEndpoints(env: NodeJS.ProcessEnv = process.env): UsageEndpoints {
@@ -257,6 +267,7 @@ export function resolveUsageEndpoints(env: NodeJS.ProcessEnv = process.env): Usa
     fireworksAccountId: env.PI_FIREWORKS_ACCOUNT_ID?.trim() || undefined,
     xaiManagementApi: configured(env.PI_XAI_MANAGEMENT_API_ENDPOINT, DEFAULT_XAI_MANAGEMENT_API_ENDPOINT),
     opencodeGo: configured(env.PI_OPENCODE_GO_USAGE_ENDPOINT, DEFAULT_OPENCODE_GO_USAGE_ENDPOINT),
+    ollamaCloud: configured(env.PI_OLLAMA_CLOUD_USAGE_ENDPOINT, DEFAULT_OLLAMA_CLOUD_USAGE_ENDPOINT),
   };
 }
 
@@ -930,6 +941,85 @@ export async function fetchOpenCodeGoUsage(token: string, config: FetchConfig = 
     return { session: 0, weekly: 0, error: result.error };
   }
   return extractOpenCodeGoUsageFromPayload(result.data) ?? {
+    session: 0,
+    weekly: 0,
+    error: "unrecognized response shape",
+  };
+}
+
+/**
+ * Ollama Cloud reports how much of each window is **left** (`remaining_percent`),
+ * while every other provider here reports how much is **used**. The conversion is
+ * the one `pi-ollama-cloud` already does: `100 - remaining`, clamped, and a
+ * non-finite value counts as spent.
+ *
+ * A plan with no windows at all falls back to its balance against the allowance,
+ * reported as a notice because there is no window to draw a lane from.
+ */
+export function extractOllamaCloudUsageFromPayload(payload: unknown, nowMs = Date.now()): UsageData | null {
+  const root = asObject(payload);
+  const included = asObject(root?.included);
+  if (!included) return null;
+
+  const usedPercent = (value: unknown): number | null => {
+    if (typeof value !== "number") return null;
+    if (!Number.isFinite(value)) return 100;
+    return Math.min(100, Math.max(0, Math.round(100 - value)));
+  };
+  const readWindow = (name: string): { percent: number; resetsAt?: string } | null => {
+    const window = asObject(included[name]);
+    if (!window) return null;
+    const percent = usedPercent(window.remaining_percent);
+    if (percent === null) return null;
+    const resetsAt = normalizeIsoDate(window.resets_at ?? window.resetsAt);
+    return { percent, ...(resetsAt ? { resetsAt } : {}) };
+  };
+
+  const session = readWindow("session");
+  const weekly = readWindow("weekly");
+  const monthly = readWindow("monthly");
+  const balance = readNumber(included.balance_usd);
+  const allowance = readNumber(included.allowance_usd);
+
+  if (!session && !weekly && !monthly) {
+    if (balance === null || allowance === null || allowance <= 0) return null;
+    const used = Math.min(100, Math.max(0, Math.round((1 - balance / allowance) * 100)));
+    return hydrateUsageResets({
+      session: used,
+      weekly: 0,
+      sessionLabel: "Plan",
+      weeklyLabel: "Weekly",
+      weeklyHidden: true,
+      quotaHidden: true,
+      notice: `Plan ${used}% used · $${balance.toFixed(2)} of $${allowance.toFixed(2)} left`,
+    }, nowMs);
+  }
+
+  return hydrateUsageResets({
+    session: session ? session.percent : 0,
+    weekly: weekly ? weekly.percent : 0,
+    sessionLabel: "5-hour",
+    weeklyLabel: "Weekly",
+    sessionHidden: !session,
+    weeklyHidden: !weekly,
+    sessionResetsAt: session?.resetsAt,
+    weeklyResetsAt: weekly?.resetsAt,
+    ...(monthly ? { monthly: monthly.percent, monthlyLabel: "Monthly", monthlyResetsAt: monthly.resetsAt } : {}),
+  }, nowMs);
+}
+
+export async function fetchOllamaCloudUsage(token: string, config: FetchConfig = {}): Promise<UsageData> {
+  const endpoints = config.endpoints ?? resolveUsageEndpoints(config.env);
+  const result = await requestJson(endpoints.ollamaCloud, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+  }, config);
+  if (!result.ok) {
+    if (result.status === 404) {
+      return { session: 0, weekly: 0, error: "/api/balance is unavailable on this account" };
+    }
+    return { session: 0, weekly: 0, error: result.error };
+  }
+  return extractOllamaCloudUsageFromPayload(result.data) ?? {
     session: 0,
     weekly: 0,
     error: "unrecognized response shape",
@@ -1681,6 +1771,7 @@ const PROVIDER_HOSTS: Record<ProviderKey, readonly string[]> = {
   fireworks: ["api.fireworks.ai"],
   xai: ["api.x.ai"],
   "opencode-go": ["opencode.ai"],
+  "ollama-cloud": ["ollama.com"],
 };
 
 // Providers that also serve documented regional subdomains, such as
@@ -1759,6 +1850,7 @@ function providerFromId(providerId: string | undefined): ProviderKey | null {
     case "fireworks": return "fireworks";
     case "xai": return "xai";
     case "opencode-go": return "opencode-go";
+    case "ollama-cloud": return "ollama-cloud";
     default: return null;
   }
 }
@@ -1781,6 +1873,7 @@ export function providerToPiProviderId(provider: ProviderKey): PiProviderId {
     case "fireworks": return "fireworks";
     case "xai": return XAI_MANAGEMENT_PROVIDER_ID;
     case "opencode-go": return "opencode-go";
+    case "ollama-cloud": return "ollama-cloud";
   }
 }
 
@@ -1859,6 +1952,7 @@ export async function fetchAllUsages(
     fireworks: null,
     xai: null,
     "opencode-go": null,
+    "ollama-cloud": null,
   };
   const tasks: Promise<void>[] = [];
 
@@ -1899,6 +1993,9 @@ export async function fetchAllUsages(
   if (tokens.xai) assign("xai", fetchXaiUsage(tokens.xai, { ...config, endpoints }));
   if (tokens["opencode-go"]) {
     assign("opencode-go", fetchOpenCodeGoUsage(tokens["opencode-go"], { ...config, endpoints }));
+  }
+  if (tokens["ollama-cloud"]) {
+    assign("ollama-cloud", fetchOllamaCloudUsage(tokens["ollama-cloud"], { ...config, endpoints }));
   }
 
   await Promise.all(tasks);
