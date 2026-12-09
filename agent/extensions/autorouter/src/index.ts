@@ -20,6 +20,8 @@ import {
   capOutputTokens,
   clearFailure,
   detectFailoverError,
+  explainDeadEnd,
+  type DeadEnd,
   firstInChain,
   isContextOverflow,
   markFailed,
@@ -149,6 +151,12 @@ interface Runtime {
    * the notice waits for `agent_settled`, which only fires once it has not.
    */
   overflowPending: boolean;
+  /**
+   * The last failure left this role with nowhere to fail over to. Shown once, at
+   * `agent_settled`, for the same reason as the overflow notice: the attempts
+   * before that would each repeat it.
+   */
+  deadEnd: DeadEnd | null;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -176,6 +184,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     classifierUnavailable: false,
     reviewerActive: false,
     overflowPending: false,
+    deadEnd: null,
   };
 
   const log = (message: string): void => {
@@ -422,6 +431,27 @@ export default function autorouter(pi: ExtensionAPI): void {
     });
   }
 
+  /**
+   * Why this role cannot move past `failed`, or null when it can.
+   *
+   * Recorded, not shown: `route()` has no interface to the user, and `agent_end`
+   * fires once per failed attempt, so a notice there would repeat. The single
+   * notice waits for `agent_settled`, which fires once pi has stopped trying.
+   */
+  function noteDeadEnd(role: "boss" | "worker", failed: string, ctx: any): void {
+    const reg = registry(ctx);
+    const dead = explainDeadEnd(expandPiDefault(rt.config[role].models, rt.piDefaults), failed, role, {
+      find: (provider, modelId) => reg?.find?.(provider, modelId),
+      cooldowns: rt.cooldowns,
+      now: now(),
+      skip: failed,
+    });
+    if (dead) {
+      rt.deadEnd = dead;
+      log(`dead end (${dead.reason}): ${dead.text}`);
+    }
+  }
+
   /** The decision models in play, or none when the classifier is off. */
   function classifyEndpoints(ctx: any): ClassifierModel[] {
     return rt.config.routing.classifier.mode === "decision"
@@ -548,6 +578,9 @@ export default function autorouter(pi: ExtensionAPI): void {
           log(`route retry → ${role} ${replacement.provider}/${replacement.modelId}`);
           return routeTo(ctx, replacement, request);
         }
+        // Nothing to switch to. Recorded, never shown from here: `route()` cannot
+        // talk to the user and throwing would end the request as an error.
+        noteDeadEnd(role, modelKey(failed.provider, failed.id), ctx);
       }
       // No failover: keep the model pi just tried, so its own compact-and-retry
       // after a context overflow keeps the same model and prompt cache.
@@ -642,6 +675,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.reviewDegraded = false;
     rt.classifierUnavailable = false;
     rt.overflowPending = false;
+    rt.deadEnd = null;
     captureBaselineTools();
     updateStatus(ctx);
   }));
@@ -887,6 +921,9 @@ export default function autorouter(pi: ExtensionAPI): void {
     if (clearFailure(rt.cooldowns, model.provider, model.id)) {
       log(`${model.provider}/${model.id} answered — cooldown cleared`);
     }
+    // It answered, so nothing died here: a dead end seen during the failed
+    // attempts before this one no longer describes what happened.
+    rt.deadEnd = null;
   }));
 
   // ── Read-only gate ───────────────────────────────────────────
@@ -1046,6 +1083,9 @@ export default function autorouter(pi: ExtensionAPI): void {
             return;
           }
         }
+        // Benched and nowhere to go: remembered for the one notice at
+        // `agent_settled`, because this handler runs once per failed attempt.
+        if (!replacement) noteDeadEnd(role, modelKey(current.provider, current.modelId), ctx);
       }
       // No replacement: report and stop cleanly rather than loop.
       await finishTask(ctx);
@@ -1362,9 +1402,18 @@ export default function autorouter(pi: ExtensionAPI): void {
   }));
 
   // Pi has stopped working on this run for good: only now is an overflow that
-  // survived recovery worth telling the user about.
+  // survived recovery worth telling the user about. A dead end waits for the same
+  // moment, for the same reason: every attempt before it would repeat the notice.
   pi.on("agent_settled", guarded("agent_settled", async (_event: any, ctx: any) => {
-    if (!rt.config.enabled || !rt.overflowPending) return;
+    if (!rt.config.enabled) return;
+    if (rt.deadEnd) {
+      const dead = rt.deadEnd;
+      rt.deadEnd = null;
+      // Not gated on ux.toast: this is the only explanation the user gets for a
+      // task that stopped, so it is reported exactly like the overflow notice.
+      ctx.ui.notify(`autorouter: ${dead.text}`, "warning");
+    }
+    if (!rt.overflowPending) return;
     rt.overflowPending = false;
     ctx.ui.notify(
       "autorouter: the session is too long for this model — run /compact or start a new session",

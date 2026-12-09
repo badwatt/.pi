@@ -129,8 +129,8 @@ def send_prompt(proc, output, cursor, message, deadline):
     return cursor, settled
 
 
-def run():
-    with tempfile.TemporaryDirectory(prefix="autorouter-429-") as temp:
+def run(worker_models, tag):
+    with tempfile.TemporaryDirectory(prefix=f"autorouter-429-{tag}-") as temp:
         repo = Path(temp, "repo")
         repo.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -145,10 +145,7 @@ def run():
         config = {
             "enabled": True,
             "boss": {"models": [{"provider": "fake", "model": "fake-boss", "priority": 1}]},
-            "worker": {"models": [
-                {"provider": "fake", "model": "flaky", "priority": 1},
-                {"provider": "fake", "model": "good", "priority": 2},
-            ]},
+            "worker": {"models": worker_models},
             "routing": {
                 "classifier": {"mode": "decision",
                                "models": [{"provider": "fake-judge", "model": "mock", "priority": 1}],
@@ -202,10 +199,15 @@ def run():
 def main():
     if not shutil.which("pi"):
         raise RuntimeError("pi executable is required for this integration test")
-    order, marker, log_text = run()
+    two = [
+        {"provider": "fake", "model": "flaky", "priority": 1},
+        {"provider": "fake", "model": "good", "priority": 2},
+    ]
+    one = [{"provider": "fake", "model": "flaky", "priority": 1}]
 
+    order, marker, log_text = run(two, "two")
     flaky_calls = order.count("flaky")
-    print(f"requests: {order}")
+    print(f"[two models] requests: {order}")
     for line in log_text.splitlines():
         if "route" in line or "429" in line or "failed" in line:
             print("  " + line.strip()[:160])
@@ -216,6 +218,25 @@ def main():
         f"a 429 should move to the next model at once, but flaky was asked {flaky_calls} times"
     )
     print("RETRY PASS: one 429 is enough to move to the next model")
+
+    # A chain with a single entry is the common case, and it is the one where
+    # failover has nowhere to go. Nothing replaces the dead model, so the only
+    # thing that can be right here is saying WHY — once, not once per attempt.
+    order, _marker, log_text = run(one, "one")
+    notice = "no other model is in the worker chain"
+    seen = log_text.count(notice)
+    print(f"[single model] requests: {order}")
+    print(f"[single model] notice lines: {seen}")
+    for line in log_text.splitlines():
+        if "dead end" in line or "chat" in line or "429" in line or "failed" in line:
+            print("  " + line.strip()[:160])
+
+    assert "good" not in order, f"a single-entry chain cannot reach another model: {order}"
+    assert log_text.count("failed (429)") >= 1, "the 429 never reached the failover path"
+    assert seen == 1, (
+        f"the user should be told once why there is no failover, saw {seen} notices"
+    )
+    print("DEAD END PASS: a chain with nowhere to go says why, exactly once")
 
 
 if __name__ == "__main__":

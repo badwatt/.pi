@@ -272,3 +272,76 @@ export function nextInChain(
 ): RoleModel | null {
   return firstInChain(models, { ...deps, skip: failed });
 }
+
+export type DeadEndReason = "single" | "billing" | "cooling" | "uncatalogued";
+
+export interface DeadEnd {
+  reason: DeadEndReason;
+  /** One sentence: what is missing, and what would fix it. */
+  text: string;
+}
+
+const refLabel = (ref: ModelRef): string => `${ref.provider}/${ref.model}`;
+
+/**
+ * Why a role has nowhere to fail over to, or null when it has somewhere.
+ *
+ * `nextInChain` returning null used to end the task with the provider's raw
+ * error and nothing else, which reads as "the router gave up" when the usual
+ * cause is a chain with a single entry: the model is benched and there is
+ * literally no second model to ask. The reasons are kept apart because the fix
+ * differs — add a model, top up a balance, wait out a window, fix an alias.
+ *
+ * Whether there is anywhere to go is answered by `resolveChain` itself, so this
+ * cannot drift from what failover would actually do.
+ */
+export function explainDeadEnd(
+  models: ModelRef[] | undefined,
+  failed: string,
+  role: string,
+  deps: ChainDeps,
+): DeadEnd | null {
+  // Without a registry nothing can be said about usability; do not guess.
+  if (!deps.find) return null;
+  if (resolveChain(models, { ...deps, skip: failed }).length > 0) return null;
+
+  const others = (models ?? []).filter(
+    (ref) => ref?.provider && ref?.model && modelKey(ref.provider, ref.model) !== failed,
+  );
+  if (others.length === 0) {
+    return {
+      reason: "single",
+      text: `no other model is in the ${role} chain — add one with /autorouter ${role}`,
+    };
+  }
+
+  const cooling = others
+    .map((ref) => ({ ref, entry: deps.cooldowns?.get(modelKey(ref.provider, ref.model)) }))
+    .filter((item): item is { ref: ModelRef; entry: CooldownEntry } =>
+      !!item.entry && item.entry.until > deps.now,
+    );
+
+  const billing = cooling.filter((item) => item.entry.code === "402");
+  if (billing.length > 0) {
+    return {
+      reason: "billing",
+      text: `the other ${role} model(s) are out of credit (402): ${billing
+        .map((item) => refLabel(item.ref))
+        .join(", ")}`,
+    };
+  }
+  if (cooling.length > 0) {
+    const soonest = cooling.reduce((a, b) => (b.entry.until < a.entry.until ? b : a));
+    const minutes = Math.max(1, Math.ceil((soonest.entry.until - deps.now) / 60_000));
+    return {
+      reason: "cooling",
+      text: `every other ${role} model is cooling down — ${refLabel(soonest.ref)} recovers in ${minutes} min`,
+    };
+  }
+  return {
+    reason: "uncatalogued",
+    text: `the other ${role} chain entries are not in pi's model catalog: ${others
+      .map(refLabel)
+      .join(", ")}`,
+  };
+}

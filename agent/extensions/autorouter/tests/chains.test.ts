@@ -6,6 +6,7 @@ import {
   clearFailure,
   COOLDOWN_MAX_MS,
   detectFailoverError,
+  explainDeadEnd,
   firstInChain,
   isContextOverflow,
   isCooling,
@@ -254,4 +255,53 @@ test("a bare status code is a status code, whichever way round it is written", (
   // Context overflow still owns its own path.
   assert.equal(retryFailoverCode("429 status code (no body)"), "429");
   assert.equal(retryFailoverCode("maximum context length is 8192 tokens"), null);
+});
+
+const knownAll = (p: string, m: string) => ({ provider: p, id: m });
+
+test("a role with nowhere to go says why, and the reason names the fix", () => {
+  const now = 1_000_000;
+  const single = [{ provider: "a", model: "one", priority: 1 }];
+  assert.deepEqual(
+    explainDeadEnd(single, "a/one", "worker", { find: knownAll, now }),
+    { reason: "single", text: "no other model is in the worker chain — add one with /autorouter worker" },
+  );
+
+  // Two entries, but the other one is cooling: the fix is to wait, and saying
+  // how long is the difference between a wait and a mystery.
+  const pair = [...single, { provider: "b", model: "two", priority: 2 }];
+  const cooldowns = new Map();
+  markFailed(cooldowns, "b", "two", now, "429");
+  const cooling = explainDeadEnd(pair, "a/one", "worker", { find: knownAll, now, cooldowns });
+  assert.equal(cooling?.reason, "cooling");
+  assert.match(cooling!.text, /^every other worker model is cooling down — b\/two recovers in 16 min$/);
+
+  // A billing wall is not a timer: it needs a top-up, so it is not reported as a wait.
+  const billing = new Map();
+  markFailed(billing, "b", "two", now, "402");
+  const out = explainDeadEnd(pair, "a/one", "worker", { find: knownAll, now, cooldowns: billing });
+  assert.equal(out?.reason, "billing");
+  assert.match(out!.text, /out of credit \(402\): b\/two$/);
+
+  // Nothing is benched, so the entries simply are not models pi can switch to.
+  const missing = explainDeadEnd(pair, "a/one", "worker", {
+    find: (p: string, m: string) => (m === "one" ? { provider: p, id: m } : undefined),
+    now,
+  });
+  assert.equal(missing?.reason, "uncatalogued");
+  assert.match(missing!.text, /not in pi's model catalog: b\/two$/);
+});
+
+test("no dead end when failover does have somewhere to go", () => {
+  const now = 1_000_000;
+  const pair = [
+    { provider: "a", model: "one", priority: 1 },
+    { provider: "b", model: "two", priority: 2 },
+  ];
+  assert.equal(explainDeadEnd(pair, "a/one", "worker", { find: knownAll, now }), null);
+  // The failing model itself is never offered as its own fallback.
+  assert.equal(explainDeadEnd(pair, "b/two", "worker", { find: knownAll, now, skip: "b/two" }), null);
+  // Without a registry there is no way to know what is usable, so nothing is claimed.
+  assert.equal(explainDeadEnd(pair, "a/one", "worker", { now }), null);
+  assert.equal(explainDeadEnd([], "a/one", "worker", { find: knownAll, now })?.reason, "single");
 });
