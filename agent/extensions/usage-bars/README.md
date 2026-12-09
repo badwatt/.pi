@@ -39,15 +39,20 @@ drives the session. Its bar is disabled in `agent/ollama-cloud.json`
 it instead — through the same "follow the model that answered" path as the others.
 
 **Works under a virtual model (autorouter).** `ctx.model` is the session's
-*selection*; while a router drives, it names the router and no quota endpoint
-belongs to it, so the bar vanished exactly when autorouter took over. The active
-model is now `ctx.model` when it resolves to a known provider, and otherwise the
-model named by the last assistant message — the one that spent the quota — read
-from the session branch on `turn_end` (at `message_end` the message is not
-persisted yet). A failover therefore moves the bar with it, since `model_select`
-never fires when the selection does not change.
+*selection* and can name the wrong role: autorouter keeps a virtual model when it
+can and otherwise calls `pi.setModel` on the physical one, so while a boss runs on
+`minimax` the selection may already point at the `opencode-go` worker. The active
+model is therefore the one named by the last assistant message — the one that spent
+the quota — and `ctx.model` only answers before the first response exists. Without
+that, the bars went stale on a role switch and vanished outright when the selection
+named the router, since no quota endpoint belongs to a router. It is read on
+`turn_end`, because at `message_end` the message is not on the branch yet, and a
+failover moves the bar with it, since `model_select` never fires when the selection
+does not change. An explicit `/model` still updates the bars at once: that is the
+user's decision, not a guess about who is running.
 
-same way. Upstream drew an eight-cell `████░░░░` with no edges, labelled the lanes
+**The gauge itself follows `pi-ollama-cloud`.** Upstream drew an eight-cell
+`████░░░░` with no edges, labelled the lanes
 `S`/`W`, and appended `⟳ resets in …` twice; the footer now draws
 ten cells between edge markers with the window length as the label, and the reset
 countdowns live in `/usage` only:

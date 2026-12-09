@@ -40,7 +40,7 @@ gauges ending at the right edge, with Pi's frame and the footer unchanged below.
 | Side | Content |
 | --- | --- |
 | Left | The `🧠` mark from **agentmemory**, **accent** while the daemon answers and **dim** while it does not. The plugin publishes `🧠 agentmemory` / `🧠 agentmemory off`; the word said in eight characters what the colour says in one. Whether the emoji renders in colour or monochrome belongs to the terminal and its font, so `dim` reads as "off" in most setups. Nothing published → nothing drawn |
-| Right | The usage gauges other extensions publish: `ollama-usage` (**pi-ollama-cloud**) and `@hk_net/pi-usage-bars`, in that order, against the right edge. Both are shown at once, each keeping its own colours, two spaces apart |
+| Right | The usage gauges the vendored usage-bars publishes, under `@hk_net/pi-usage-bars`, against the right edge, keeping its own colours. `ollama-usage` (**pi-ollama-cloud**'s own bar) is **ignored on purpose**: usage-bars draws the Ollama Cloud gauges now, so re-enabling that plugin's `usageStatus` would otherwise put a second Ollama set on screen. Ignored means nowhere — the footer skips it too |
 
 The gap is computed with the ANSI escapes stripped. Measuring `String.length` on
 the usage strings made the gap one space, because those strings arrive already
