@@ -288,13 +288,28 @@ export const displayPercent = (percent: number): string => {
 };
 
 /**
- * A full-width rule under the top bar, in the same `accent` Pi draws its own
- * separators with — the lines it paints around the editor, measured as `38;5;5` on a
- * real frame. The bars are this footer's furniture, so their rule is the same kind of
- * line, not an accent that follows the thinking level.
+ * A full-width rule under the top bar, in the colour Pi paints its own separators —
+ * the lines above and below the editor — which is `theme.getThinkingBorderColor`.
+ *
+ * Those lines change with the thinking level (measured: 4 at low, 6 at medium, 5 at
+ * high, 13 at xhigh), so the rule asks for the same colour instead of picking a theme
+ * token: a fixed `accent` matched only by accident, and the `◆` marker's colour never
+ * matched at all — it is a different mapping.
  */
-export const renderRule = (theme: Theme, width: number): string =>
-  theme.fg("accent", "─".repeat(Math.max(0, Math.floor(width))));
+export const renderRule = (theme: Theme, width: number, level: string): string => {
+  const line = "─".repeat(Math.max(0, Math.floor(width)));
+  const border = (theme as unknown as {
+    getThinkingBorderColor?: (thinkingLevel: string) => (text: string) => string;
+  }).getThinkingBorderColor;
+  if (typeof border === "function") {
+    try {
+      return border.call(theme, level)(line);
+    } catch {
+      // A theme that throws here must not take the bar down with it.
+    }
+  }
+  return theme.fg("accent", line);
+};
 
 export const renderTokenStats = (theme: Theme, percent: number): string =>
   theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)}  ${displayPercent(percent)}`);

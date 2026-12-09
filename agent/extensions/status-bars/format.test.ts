@@ -88,13 +88,22 @@ test("outputTokens normalizes non-finite and missing values", () => {
   assert.equal(outputTokens(undefined), 0);
 });
 
-test("the rule under the top bar is the accent Pi uses for its own separators", () => {
-  // Measured on a real frame: the lines Pi paints around the editor are accent
-  // (`38;5;5`), not the thinking colour — this rule belongs to that family.
-  assert.equal(renderRule(theme, 4), "[accent:────]");
-  assert.equal(renderRule(theme, 2), "[accent:──]");
-  // A zero-width terminal asks for nothing, not for a negative repeat.
-  assert.equal(renderRule(theme, 0), "[accent:]");
+test("the rule takes Pi's separator colour, which follows the thinking level", () => {
+  // Pi exposes the mapping it uses for the lines around the editor; asking for it is
+  // the only way the rule cannot drift from them (measured 4/6/5/13 across levels).
+  const seen: string[] = [];
+  const borderTheme = {
+    fg: (color: string, text: string) => `[${color}:${text}]`,
+    getThinkingBorderColor: (level: string) => (text: string) => {
+      seen.push(level);
+      return `[border:${level}:${text}]`;
+    },
+  } as unknown as Theme;
+  assert.equal(renderRule(borderTheme, 3, "high"), "[border:high:───]");
+  assert.deepEqual(seen, ["high"]);
+  // A theme without that hook still draws a full-width rule instead of nothing.
+  assert.equal(renderRule(theme, 3, "high"), "[accent:───]");
+  assert.equal(renderRule(theme, 0, "off"), "[accent:]");
 });
 
 test("renderModel with and without provider", () => {
