@@ -146,13 +146,35 @@ export const renderModelSlot = (
 /**
  * Extension statuses for the trailing segment, minus the one already shown in
  * the model slot: otherwise the router would appear twice on the same line.
+ *
+ * Each carries the colour it should be drawn in. Only the agentmemory status is
+ * reduced: it publishes `🧠 agentmemory` / `🧠 agentmemory off`, which says in
+ * words what a colour says in one character, and the word took more room than
+ * every other status put together. Its colour is the state: accent when healthy,
+ * dim when the daemon is not answering. The emoji renders monochrome or in
+ * colour depending on the terminal and its font, so `dim` reads as "off" in
+ * most setups — that is the terminal's choice, not this function's.
  */
-export const otherStatuses = (entries: Iterable<[string, string]>, skip: string): string[] => {
-  const out: string[] = [];
+export interface StatusSegment {
+  text: string;
+  color: "dim" | "accent";
+}
+
+const AGENTMEMORY_KEY = "agentmemory";
+
+export const otherStatuses = (entries: Iterable<[string, string]>, skip: string): StatusSegment[] => {
+  const out: StatusSegment[] = [];
   for (const [key, value] of entries) {
     if (key === skip) continue;
     if (!value?.trim()) continue;
-    out.push(value);
+    if (key === AGENTMEMORY_KEY) {
+      // The marker is everything before the first space: `🧠` for both states.
+      const marker = value.trim().split(/\s+/)[0] ?? "";
+      if (!marker) continue;
+      out.push({ text: marker, color: /\boff\b/i.test(value) ? "dim" : "accent" });
+      continue;
+    }
+    out.push({ text: value, color: "dim" });
   }
   return out;
 };

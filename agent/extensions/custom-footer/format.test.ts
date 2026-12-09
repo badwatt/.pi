@@ -160,9 +160,25 @@ test("otherStatuses keeps the other extensions and drops the one in the model sl
     ["empty", "  "],
   ];
   // The router is in the model slot: repeating it here would say it twice.
-  assert.deepEqual(otherStatuses(entries, "autorouter"), ["2 servers"]);
-  assert.deepEqual(otherStatuses([["mcp", "2 servers"]], "autorouter"), ["2 servers"]);
+  assert.deepEqual(otherStatuses(entries, "autorouter"), [{ text: "2 servers", color: "dim" }]);
+  assert.deepEqual(otherStatuses([["mcp", "2 servers"]], "autorouter"), [{ text: "2 servers", color: "dim" }]);
   assert.deepEqual(otherStatuses([["autorouter", "x"]], "autorouter"), []);
+});
+
+test("the agentmemory status is its emoji, and the colour is the state", () => {
+  // The plugin publishes these two strings; the word said twice what a colour
+  // says once, and took more room than every other status together.
+  assert.deepEqual(otherStatuses([["agentmemory", "🧠 agentmemory"]], "autorouter"), [
+    { text: "🧠", color: "accent" },
+  ]);
+  assert.deepEqual(otherStatuses([["agentmemory", "🧠 agentmemory off"]], "autorouter"), [
+    { text: "🧠", color: "dim" },
+  ]);
+  // A marker-only value is left alone, and another status is never reduced.
+  assert.deepEqual(otherStatuses([["agentmemory", "🧠"]], "autorouter"), [{ text: "🧠", color: "accent" }]);
+  assert.deepEqual(otherStatuses([["mcp", "🧠 agentmemory"]], "autorouter"), [
+    { text: "🧠 agentmemory", color: "dim" },
+  ]);
 });
 
 test("the answer phase is recognised and shown, not left as a stray label", () => {

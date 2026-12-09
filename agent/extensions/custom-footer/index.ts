@@ -133,8 +133,14 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         if (branch) segments.push(theme.fg("accent", `⎇ ${branch}`));
 
         // The router label is already in the model slot, so it is not repeated.
+        // Each remaining status carries its own colour; the agentmemory marker is
+        // the only one that is reduced to its emoji.
         const others = otherStatuses(statuses, ROUTER_STATUS_KEY);
-        if (others.length > 0) segments.push(theme.fg("dim", others.join(" | ")));
+        if (others.length > 0) {
+          segments.push(
+            others.map((segment) => theme.fg(segment.color, segment.text)).join(theme.fg("dim", " | ")),
+          );
+        }
 
         if (state.lastTps > 0)
           segments.push(theme.fg("success", `${state.lastTps.toFixed(1)} tok/s`));

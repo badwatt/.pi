@@ -17,6 +17,7 @@ Custom TUI status bar with real-time session stats. Replaces the default footer 
 ## Interactions
 
 - **autorouter** publishes its phase under the status key `autorouter`. While that key is set, its label takes over the model slot and is removed from the trailing extension-status segment, so the phase is never shown twice. Nothing is hard-wired: any extension that sets that key gets the same treatment, and clearing the key restores the model.
+- **agentmemory** publishes `🧠 agentmemory` or `🧠 agentmemory off`, and this footer reduces it to the emoji: **accent while the daemon answers, dim while it does not**. The word said in eight characters what the colour says in one, and it took more room than every other status together; the state is still visible at a glance. Whether the emoji is drawn in colour or monochrome is the terminal's and the font's decision, so `dim` reads as "off" in most setups — with a colour-emoji font that forces colour, both states look the same. Every other extension's status is shown unchanged and dim, and a status is never reduced unless its key is `agentmemory`.
 
 ## Commands
 
