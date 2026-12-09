@@ -668,7 +668,7 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
    */
   function modelFromMessage(message: any): ExtensionContext["model"] | null {
     const provider = message?.provider;
-    const id = message?.model;
+    const id = message?.model ?? message?.id;
     if (typeof provider !== "string" || !provider) return null;
     if (typeof id !== "string" || !id) return null;
     return { provider, id } as ExtensionContext["model"];
@@ -914,6 +914,15 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     currentContext = ctx;
     updateProviderFrom(event.model);
     void poll();
+  });
+
+  // The router announces the model it is dispatching to, which is earlier than any
+  // response: on a 429 failover the bar must not sit on the dead provider while the
+  // replacement is still answering.
+  pi.events?.on?.("autorouter:model", (data: unknown) => {
+    const model = modelFromMessage(data);
+    if (!model) return;
+    if (updateProviderFrom(model)) void poll();
   });
 
   // A virtual model keeps the selection still while the router switches the model

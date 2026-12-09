@@ -55,6 +55,11 @@ the old one **0.04s** after the turn, and its numbers appeared at 0.79s against 
 deliberately 0.80s endpoint. An explicit `/model` still updates the bars at once: that
 is the user's decision, not a guess about who is running.
 
+On a 429 failover there is no response to wait for: the router picks the replacement
+inside `route()`, so it announces it on pi's bus (`autorouter:model`, `{ provider, id }`)
+and the bar follows that too. Measured with a 6s replacement: the bar switched 3.78s
+before its answer arrived.
+
 **The gauge itself follows `pi-ollama-cloud`.** Upstream drew an eight-cell
 `████░░░░` with no edges, labelled the lanes
 `S`/`W`, and appended `⟳ resets in …` twice; the footer now draws

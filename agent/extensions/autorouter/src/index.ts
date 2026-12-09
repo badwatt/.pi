@@ -570,12 +570,19 @@ export default function autorouter(pi: ExtensionAPI): void {
   function routeTo(ctx: any, ref: RoleModel, request: any, countSwitch = true): any {
     const model = registry(ctx)?.find?.(ref.provider, ref.modelId);
     if (!model) throw new Error(`autorouter: ${ref.provider}/${ref.modelId} is not in the catalog`);
+    // Tell the other extensions which model is about to answer. Without this they only
+    // learn it from the response, so a 429 failover leaves their UI on the dead
+    // provider for as long as the replacement takes to answer.
+    const previousRoute = rt.routed;
     rt.routed = {
       provider: ref.provider,
       id: ref.modelId,
       contextWindow:
         typeof (model as any).contextWindow === "number" ? (model as any).contextWindow : undefined,
     };
+    if (previousRoute?.provider !== ref.provider || previousRoute?.id !== ref.modelId) {
+      pi.events?.emit?.("autorouter:model", { provider: ref.provider, id: ref.modelId });
+    }
     if (countSwitch) {
       const previous = request?.previous?.model;
       if (previous && (previous.provider !== ref.provider || previous.id !== ref.modelId)) {
