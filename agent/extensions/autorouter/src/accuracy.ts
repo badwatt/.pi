@@ -72,3 +72,33 @@ export function formatAccuracy(accuracy: Accuracy): string {
   }
   return parts.length > 0 ? `effort ${parts.join(" · ")}` : "";
 }
+
+/**
+ * Enough `direct` turns to judge the threshold at all.
+ *
+ * Below this a ratio is noise: one misroute out of two turns is not evidence.
+ */
+export const HINT_MIN_SAMPLE = 5;
+
+/** Share of `direct` turns that had to ask before the verdict looks too loose. */
+export const HINT_ASKED_SHARE = 0.4;
+
+/**
+ * A one-line recommendation, or "" when there is not enough evidence to make
+ * one.
+ *
+ * This is the whole point of counting: a high share of `asked` says the
+ * classifier is sending work to the worker that needed a decision first, and the
+ * lever for that is `routing.minConfidence`. Reviews are deliberately excluded —
+ * they measure the review policy, not the verdict.
+ */
+export function accuracyHint(accuracy: Accuracy): string {
+  const { total, asked } = accuracy.direct;
+  if (total < HINT_MIN_SAMPLE) return "";
+  const share = asked / total;
+  if (share < HINT_ASKED_SHARE) return "";
+  return (
+    `${asked}/${total} direct tasks had to ask the boss for a decision — ` +
+    "consider raising routing.minConfidence"
+  );
+}

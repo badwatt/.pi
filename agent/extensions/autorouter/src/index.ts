@@ -36,7 +36,7 @@ import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
 import { pickReviewer } from "./reviewer.js";
-import { emptyAccuracy, formatAccuracy, noteEffort, noteOutcome, type Accuracy } from "./accuracy.js";
+import { emptyAccuracy, formatAccuracy, accuracyHint, noteEffort, noteOutcome, type Accuracy } from "./accuracy.js";
 import { buildEffortContext, effortWhenUnavailable, mapEffort, resolveClassifiers } from "./classifier.js";
 import { buildConversation, dropCurrentPrompt, type Turn } from "./conversation.js";
 import { clip } from "./truncate.js";
@@ -294,6 +294,8 @@ export default function autorouter(pi: ExtensionAPI): void {
     log(formatLedger(rt.ledger, baselinePricing(ctx)));
     const ratio = formatAccuracy(rt.accuracy);
     if (ratio) log(ratio);
+    const advice = accuracyHint(rt.accuracy);
+    if (advice) log(`hint: ${advice}`);
     finish(rt.state);
     rt.retryQueued = false;
     rt.autoHandoffDone = false;

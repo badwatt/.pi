@@ -13,7 +13,7 @@ import { piThinkingLevels } from "./effort-pi.js";
 import { isPiDefault, PI_DEFAULT, type PiDefaults } from "./pi-default.js";
 import { describeState } from "./status.js";
 import { formatLedger, type Ledger } from "./ledger.js";
-import { formatAccuracy, type Accuracy } from "./accuracy.js";
+import { formatAccuracy, accuracyHint, type Accuracy } from "./accuracy.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { promoteRef } from "./tui/menu-model.js";
 import { reviewerConflicts, sharedModels, unresolvedModels } from "./validate.js";
@@ -191,11 +191,13 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         const shared = sharedModels(deps.config);
         const selfReview = reviewerConflicts(deps.config);
         const ratio = formatAccuracy(deps.accuracy);
+        const hint = accuracyHint(deps.accuracy);
         ctx.ui.notify(
           `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}` +
             (reviewer ? ` · reviewer: ${reviewer}` : "") +
             `\n${describeState(deps.state)}\n${formatLedger(deps.ledger, deps.baselinePricing(ctx))}` +
             (ratio ? `\n${ratio}` : "") +
+            (hint ? `\n💡 ${hint}` : "") +
             (shared.length > 0
               ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
               : "") +
