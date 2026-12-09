@@ -157,6 +157,17 @@ interface Runtime {
    * before that would each repeat it.
    */
   deadEnd: DeadEnd | null;
+  /**
+   * The message to deliver when the task must continue on the model a failover
+   * just switched to, and the run has not continued by itself.
+   *
+   * Queuing it from `agent_end` guaranteed the continuation but paid a turn for
+   * it: pi retries the failed request on its own, so the follow-up was delivered
+   * into that retry and the new model answered the same turn twice. Waiting for
+   * `agent_before_settle` instead is the same guarantee without the duplicate —
+   * pi makes the request only when nothing else already did.
+   */
+  failoverContinue: string | null;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -185,6 +196,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     reviewerActive: false,
     overflowPending: false,
     deadEnd: null,
+    failoverContinue: null,
   };
 
   const log = (message: string): void => {
@@ -676,6 +688,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.classifierUnavailable = false;
     rt.overflowPending = false;
     rt.deadEnd = null;
+    rt.failoverContinue = null;
     captureBaselineTools();
     updateStatus(ctx);
   }));
@@ -924,6 +937,9 @@ export default function autorouter(pi: ExtensionAPI): void {
     // It answered, so nothing died here: a dead end seen during the failed
     // attempts before this one no longer describes what happened.
     rt.deadEnd = null;
+    // A request went out on the model the failover chose, so the continuation it
+    // would have asked for has already happened.
+    rt.failoverContinue = null;
   }));
 
   // ── Read-only gate ───────────────────────────────────────────
@@ -1072,14 +1088,12 @@ export default function autorouter(pi: ExtensionAPI): void {
             if (role === "worker") rt.state.worker = replacement;
             else rt.state.boss = replacement;
             updateStatus(ctx);
-            pi.sendMessage(
-              {
-                customType: "autorouter-retry",
-                content: `The previous model failed (${code}). Continue the same task on this one.`,
-                display: false,
-              },
-              { deliverAs: "followUp", triggerTurn: true },
-            );
+            // Not a follow-up: pi is about to retry this run on the new model by
+            // itself, and a queued message would be delivered into that same
+            // retry, making the new model answer the failed turn twice. The
+            // message waits for `agent_before_settle`, which asks for one
+            // continuation only if nothing else already caused one.
+            rt.failoverContinue = `The previous model failed (${code}). Continue the same task on this one.`;
             return;
           }
         }
@@ -1399,6 +1413,32 @@ export default function autorouter(pi: ExtensionAPI): void {
 
     // Plan without a delegation, a finished review, a healthy worker: done.
     await finishTask(ctx);
+  }));
+
+  // A run started: if it is pi's own retry of the failed request, the
+  // continuation a failover wanted is already in flight, so the boundary must not
+  // ask for a second one. Runs we request from the boundary clear it there.
+  pi.on("agent_start", guarded("agent_start", async () => {
+    if (!rt.config.enabled) return;
+    rt.failoverContinue = null;
+  }));
+
+  // Pi is about to settle: this is the last point that can ask for one more
+  // request. A failover set `failoverContinue` because the task must not stop on
+  // a model that just refused, but pi may have retried already — and in that case
+  // `agent_start` cleared the flag, so nothing is asked for twice.
+  pi.on("agent_before_settle", guarded("agent_before_settle", async (event: any) => {
+    if (!rt.config.enabled || !rt.failoverContinue) return;
+    const content = rt.failoverContinue;
+    rt.failoverContinue = null;
+    log("failover continuation requested at the settle boundary");
+    return {
+      entries: [
+        ...(event?.entries ?? []),
+        { type: "custom_message", customType: "autorouter-retry", content, display: false },
+      ],
+      continue: true,
+    };
   }));
 
   // Pi has stopped working on this run for good: only now is an overflow that

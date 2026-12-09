@@ -26,6 +26,7 @@ TESTS=(
   classifier-context
   model-switch
   retry-takeover
+  failover-continuation
   answer-verdict
 )
 
