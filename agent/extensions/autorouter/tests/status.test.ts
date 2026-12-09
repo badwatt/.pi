@@ -19,7 +19,7 @@ test("planning and review name the boss, with the round count", () => {
   handoffToWork(s, worker, "1. a");
   s.failedInWork = true;
   startReview(s, boss);
-  assert.equal(statusLabel(s, true), "[🧐 review 1/2 · boss]");
+  assert.equal(statusLabel(s, true), "[🧐 review · boss · 1/2]");
 });
 
 test("status separates worker consultations from automatic reviews and resets per task", () => {

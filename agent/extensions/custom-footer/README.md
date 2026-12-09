@@ -6,7 +6,7 @@ Custom TUI status bar with real-time session stats. Replaces the default footer 
 
 | Segment            | Description                                                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------- |
-| `◆ provider/model` | Current model + thinking level indicator (◆ color: high=warning, medium=accent, low=dim, off=muted). **While autorouter drives, this slot shows the router's phase instead** — `◆ 🦾 work · flash · 2/3`, `◆ 🧠 plan · astra`, `◆ 🧐 review 1/2 · cheap` — coloured by role (plan=accent, work=success, review=warning), and the model returns when autorouter clears its status |
+| `◆ provider/model` | Current model + thinking level indicator (◆ color: high=warning, medium=accent, low=dim, off=muted). **While autorouter drives, this slot shows the router's phase instead** — `◆ 🦾 work · flash · 2/3`, `◆ 🧠 plan · astra`, `◆ 🧐 review · cheap · 1/2` — coloured by role (plan=accent, work=success, review=warning), and the model returns when autorouter clears its status |
 | `in/out ctx%`      | Token counts (input/output) + context window usage % (color: >75%=error, >50%=warning, else=success) |
 | `◷ elapsed`        | Time since session start (auto-updates every 30s)                                                    |
 | `⌂ cwd`            | Last 2 segments of working directory                                                                 |

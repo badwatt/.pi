@@ -115,6 +115,11 @@ test("renderTokenStats applies percent color", () => {
 
 test("parseRouterStatus strips the router's own brackets and finds the phase", () => {
   assert.deepEqual(parseRouterStatus("[🧠 plan · astra]"), { role: "plan", text: "🧠 plan · astra" });
+  assert.deepEqual(parseRouterStatus("[🧐 review · cheap · 1/2]"), {
+    role: "review",
+    text: "🧐 review · cheap · 1/2",
+  });
+  // The counter moved to the end to match work; the parser must not care where it sits.
   assert.deepEqual(parseRouterStatus("[🧐 review 1/2 · cheap]"), {
     role: "review",
     text: "🧐 review 1/2 · cheap",
@@ -131,7 +136,7 @@ test("parseRouterStatus strips the router's own brackets and finds the phase", (
 test("renderRouterStatus colours the marker by phase", () => {
   assert.equal(renderRouterStatus(theme, "[🧠 plan · astra]"), "[accent:◆] [accent:🧠 plan · astra]");
   assert.equal(renderRouterStatus(theme, "[🦾 work · flash]"), "[success:◆] [success:🦾 work · flash]");
-  assert.equal(renderRouterStatus(theme, "[🧐 review 1/2 · c]"), "[warning:◆] [warning:🧐 review 1/2 · c]");
+  assert.equal(renderRouterStatus(theme, "[🧐 review · c · 1/2]"), "[warning:◆] [warning:🧐 review · c · 1/2]");
   assert.equal(renderRouterStatus(theme, "unknown"), "[dim:◆] [dim:unknown]");
 });
 

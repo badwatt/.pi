@@ -20,7 +20,7 @@ export function statusLabel(state: AutoState, enabled: boolean): string | undefi
     case "answer":
       return `[💬 answer · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
     case "review":
-      return `[🧐 review ${state.rounds}/${state.maxRounds} · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
+      return `[🧐 review · ${state.boss ? SHORT(state.boss.modelId) : "?"} · ${state.rounds}/${state.maxRounds}]`;
     case "work": {
       const total = state.steps.length;
       // Only when the task has steps: a direct task has nothing to count.
