@@ -8,7 +8,14 @@
 import type { AutoState } from "./phases.js";
 import { stepsProgress } from "./phases.js";
 
-const SHORT = (id: string): string => id.split("/").pop() ?? id;
+/**
+ * `provider/model`, the way the footer names the model when the router is idle.
+ *
+ * Only the model id used to be shown, which read well until a chain held the same
+ * model under two providers — `minimax-m4` exists on both `opencode-go` and
+ * `minimax`, and a failover between them was invisible in the label.
+ */
+const REF = (model: { provider: string; modelId: string }): string => `${model.provider}/${model.modelId}`;
 
 /** `undefined` means "clear the status slot" (autorouter is idle). */
 export function statusLabel(state: AutoState, enabled: boolean): string | undefined {
@@ -17,16 +24,16 @@ export function statusLabel(state: AutoState, enabled: boolean): string | undefi
     case "idle":
       return undefined;
     case "plan":
-      return `[🧠 plan · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
+      return `[🧠 plan · ${state.boss ? REF(state.boss) : "?"}]`;
     case "answer":
-      return `[💬 answer · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
+      return `[💬 answer · ${state.boss ? REF(state.boss) : "?"}]`;
     case "review":
-      return `[🧐 review · ${state.boss ? SHORT(state.boss.modelId) : "?"} · ${state.rounds}/${state.maxRounds}]`;
+      return `[🧐 review · ${state.boss ? REF(state.boss) : "?"} · ${state.rounds}/${state.maxRounds}]`;
     case "work": {
       const total = state.steps.length;
       // Only when the task has steps: a direct task has nothing to count.
       const steps = total > 0 ? ` · ${state.doneSteps.length}/${total}` : "";
-      return `[🦾 work · ${state.worker ? SHORT(state.worker.modelId) : "?"}${steps}${state.partial ? " · unverified" : ""}]`;
+      return `[🦾 work · ${state.worker ? REF(state.worker) : "?"}${steps}${state.partial ? " · unverified" : ""}]`;
     }
   }
 }

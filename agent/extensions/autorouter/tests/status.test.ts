@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { describeState, statusLabel } from "../src/status.ts";
 import { createState, finish, handoffToWork, recordDoneSteps, recordTask, startBossQuestion, startChangeReview, startPlan, startReview, startWork } from "../src/phases.ts";
 
-const boss = { provider: "p", modelId: "p/boss" };
-const worker = { provider: "p", modelId: "p/worker" };
+const boss = { provider: "prov", modelId: "boss" };
+const worker = { provider: "prov", modelId: "worker" };
 
 test("idle shows nothing, whether or not the router is enabled", () => {
   const s = createState(2);
@@ -15,11 +15,11 @@ test("idle shows nothing, whether or not the router is enabled", () => {
 test("planning and review name the boss, with the round count", () => {
   const s = createState(2);
   startPlan(s, boss);
-  assert.equal(statusLabel(s, true), "[🧠 plan · boss]");
+  assert.equal(statusLabel(s, true), "[🧠 plan · prov/boss]");
   handoffToWork(s, worker, "1. a");
   s.failedInWork = true;
   startReview(s, boss);
-  assert.equal(statusLabel(s, true), "[🧐 review · boss · 1/2]");
+  assert.equal(statusLabel(s, true), "[🧐 review · prov/boss · 1/2]");
 });
 
 test("status separates worker consultations from automatic reviews and resets per task", () => {
@@ -44,18 +44,18 @@ test("status separates worker consultations from automatic reviews and resets pe
 test("a work phase without steps has no counter", () => {
   const s = createState(2);
   startWork(s, worker);
-  assert.equal(statusLabel(s, true), "[🦾 work · worker]");
+  assert.equal(statusLabel(s, true), "[🦾 work · prov/worker]");
 });
 
 test("a work phase with steps shows how many are done", () => {
   const s = createState(2);
   startPlan(s, boss);
   handoffToWork(s, worker, "1. a\n2. b\n3. c");
-  assert.equal(statusLabel(s, true), "[🦾 work · worker · 0/3]");
+  assert.equal(statusLabel(s, true), "[🦾 work · prov/worker · 0/3]");
   recordDoneSteps(s, "[DONE:1]");
-  assert.equal(statusLabel(s, true), "[🦾 work · worker · 1/3]");
+  assert.equal(statusLabel(s, true), "[🦾 work · prov/worker · 1/3]");
   recordDoneSteps(s, "[DONE:2] [DONE:3]");
-  assert.equal(statusLabel(s, true), "[🦾 work · worker · 3/3]");
+  assert.equal(statusLabel(s, true), "[🦾 work · prov/worker · 3/3]");
 });
 
 test("the status line reports plan-step progress, and only for a planned task", () => {
