@@ -56,6 +56,10 @@ type FooterState = {
   footer: FooterHandle | null;
   /** Whether the usage widget was installed. */
   usageWidget: boolean;
+  /** Whether the row was pinned at the top of the layout instead of above the input. */
+  topRow: boolean;
+  /** Puts Pi's layout back; called when the bars are dropped. */
+  restoreTopRow: (() => void) | null;
   /** The widget's TUI, so a status change can repaint it too. */
   usageTui: { requestRender?: () => void } | null;
   /** Change detector for the widget: the statuses it shows, as one string. */
@@ -74,6 +78,8 @@ const state: FooterState = {
   lastQueryMs: 0,
   footer: null,
   usageWidget: false,
+  topRow: false,
+  restoreTopRow: null,
   usageTui: null,
   topSnapshot: "\u0000",
   topMemory: undefined,
@@ -98,6 +104,11 @@ const disposeBars = (ctx: ExtensionContext): void => {
     state.usageWidget = false;
     state.usageTui = null;
     ctx.ui.setWidget(USAGE_WIDGET_ID, undefined);
+  }
+  if (state.topRow) {
+    state.topRow = false;
+    state.restoreTopRow?.();
+    state.restoreTopRow = null;
   }
 };
 // ── Footer ─────────────────────────────────────────────────────────────
@@ -188,13 +199,85 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
 /**
  * The pinned bar: the memory mark on the left, the usage gauges against the right.
  *
- * It lives in a widget above the editor because Pi has no fixed top region —
- * `WidgetPlacement` is `aboveEditor` or `belowEditor`, and `setHeader` replaces the
- * startup banner, which is part of the conversation: the moment a session fills the
- * screen the header scrolls away, exactly when a quota bar is worth having. This
- * row is always on screen, one row above the prompt.
+ * It is inserted as a new row at the top of Pi's fullscreen layout when those
+ * internals are available. Otherwise it falls back to a widget above the editor:
+ * the same line, always on screen, but one row above the prompt rather than at the
+ * top — Pi has no public top region (`WidgetPlacement` is `aboveEditor` or
+ * `belowEditor`, and `setHeader` is the startup banner, which scrolls away).
  */
 const USAGE_WIDGET_ID = "status-bars-usage";
+
+/**
+ * Pi's layout tree is reachable through a global symbol, the same one gentle-shell
+ * uses (`Symbol.for`, so it is stable across module instances). A component can
+ * expose `[NODE]()` instead of `render()` to be placed by the layout engine, which
+ * is the only way to put a row **above** Pi's whole fullscreen frame: widgets stop
+ * above the editor, and `setHeader` is the startup banner and scrolls away.
+ *
+ * This is Pi internals, not an API. Everything is guarded and falls back to the
+ * widget above the input, so a Pi release that moves these internals loses the top
+ * row instead of breaking the bars.
+ */
+const LAYOUT_NODE = Symbol.for("@earendil-works/pi-tui/layout-node");
+
+type LayoutNode = {
+  type: string;
+  entries?: unknown[];
+  gap?: number;
+  align?: "stretch" | "start" | "center" | "end";
+};
+type LayoutComponent = {
+  render: (width: number) => string[];
+  invalidate: () => void;
+  [LAYOUT_NODE]?: () => LayoutNode;
+};
+type LayoutHost = {
+  mode?: string;
+  layoutRoot?: LayoutComponent;
+  requestRender?: () => void;
+};
+
+/**
+ * Put `bar` as a new row at the very top of Pi's fullscreen layout.
+ *
+ * Returns false when the internals are not there (or are not shaped as expected),
+ * so the caller can keep the widget fallback.
+ */
+const installLayoutTopRow = (tui: unknown, bar: LayoutComponent): boolean => {
+  try {
+    const host = tui as LayoutHost;
+    if (host.mode !== "fullscreen") return false;
+    const root = host.layoutRoot;
+    if (!root || typeof root[LAYOUT_NODE] !== "function") return false;
+    const replaced = () => ({
+      type: "vstack",
+      gap: 0,
+      align: "stretch",
+      entries: [
+        { component: bar, basis: "auto", grow: 0, shrink: 0, minSize: 1 },
+        { component: frame, basis: 0, grow: 1, shrink: 1, minSize: 1 },
+      ],
+    });
+    // The frame Pi would have painted, kept as its own node so scrolling, the
+    // editor and the footer keep working exactly as before.
+    const original = root[LAYOUT_NODE]!;
+    const frame: LayoutComponent = {
+      render: () => [],
+      invalidate() {},
+      [LAYOUT_NODE]: () => original.call(root),
+    };
+    root[LAYOUT_NODE] = replaced;
+    // Undo on dispose: a reload must not wrap the layout twice.
+    state.restoreTopRow = () => {
+      if (root[LAYOUT_NODE] === replaced) root[LAYOUT_NODE] = original;
+      host.requestRender?.();
+    };
+    host.requestRender?.();
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
@@ -203,20 +286,28 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
     USAGE_WIDGET_ID,
     (_tui, theme) => {
       state.usageTui = _tui as { requestRender?: () => void };
-      return {
-        invalidate() {},
-        render(width: number): string[] {
-          if (state.topUsages.length === 0 && !state.topMemory) return [];
-          return [truncateToWidth(
-            renderTopBar(
-              theme,
-              { ...(state.topMemory ? { memory: state.topMemory } : {}), usages: state.topUsages },
-              width,
-            ),
+      const renderRow = (width: number): string[] => {
+        if (state.topUsages.length === 0 && !state.topMemory) return [];
+        return [truncateToWidth(
+          renderTopBar(
+            theme,
+            { ...(state.topMemory ? { memory: state.topMemory } : {}), usages: state.topUsages },
             width,
-          )];
-        },
+          ),
+          width,
+        )];
       };
+      const bar: LayoutComponent = {
+        invalidate() {},
+        render: renderRow,
+      };
+      // The pinned top row when Pi's layout is available; otherwise this widget —
+      // the same line, one row above the input.
+      if (installLayoutTopRow(_tui, bar)) {
+        state.topRow = true;
+        return { invalidate() {}, render: () => [] };
+      }
+      return bar;
     },
     { placement: "aboveEditor" },
   );

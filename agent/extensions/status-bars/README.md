@@ -12,17 +12,28 @@ Two rows instead of one because one line had stopped fitting: the model, the
 context gauge, the directory, the branch and two sets of quota bars competed for
 the same row, and at 80 columns the usage bars were truncated away entirely.
 
-## Why the top row sits above the input
+## Why the top row is at the top
 
-Pi has no fixed top region. `WidgetPlacement` is `"aboveEditor" | "belowEditor"`,
+Pi has no public top region. `WidgetPlacement` is `"aboveEditor" | "belowEditor"`,
 and `ctx.ui.setHeader` replaces the **startup banner**, which is part of the
 conversation: as soon as a session fills the screen the header scrolls away —
 exactly when a quota bar is worth having. A `setHeader` implementation was tried
-first and did scroll away in real use (a two-prompt probe did not catch it because
-the transcript had not overflowed yet).
+first and did scroll away in real use.
 
-So the gauges live in a widget, the only pinned row Pi offers above the input, one
-row above the prompt. The footer remains the only bar pinned to the bottom.
+The row is therefore inserted into Pi's own layout tree, the way gentle-shell does
+it: `tui.layoutRoot[Symbol.for("@earendil-works/pi-tui/layout-node")]()` is wrapped
+in a vertical stack of `[top row, Pi's frame]`. Pi keeps its scrolling, editor and
+footer untouched inside the frame.
+
+**This is Pi internals, not an API.** It only runs in fullscreen mode, it is wrapped
+in `try/catch`, and if `layoutRoot` or the symbol is missing the bar falls back to a
+widget above the editor — same line, always on screen, one row above the prompt. A Pi
+release that moves these internals costs the top position, not the bars. The wrapper
+is removed on dispose, so a reload cannot stack two rows.
+
+Verified by reconstructing the screen grid from a real pty, after the transcript was
+flooded past one screen: the bar sits on **row 0** of 30, memory at column 0 and the
+gauges ending at the right edge, with Pi's frame and the footer unchanged below.
 
 ## Top row
 
