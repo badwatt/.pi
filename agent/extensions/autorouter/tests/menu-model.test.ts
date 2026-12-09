@@ -12,6 +12,7 @@ import {
   promoteRef,
   removeRef,
   sectionRows,
+  sectionNote,
   sectionSummary,
   setChainModels,
 } from "../src/tui/menu-model.ts";
@@ -157,4 +158,22 @@ test("only chain sections are chain sections", () => {
   assert.equal(isChainSection("routing"), false);
   assert.equal(isChainSection("classifier"), false);
   assert.equal(isChainSection("ux"), false);
+});
+
+test("the reviewer section says what an empty chain means", () => {
+  const config = cfg();
+  // Leaving it empty is not a mistake: the boss reviews.
+  assert.equal(sectionNote("reviewer", config), "no model here: the boss chain reviews");
+  setChainModels(config, "reviewer", addRef([], "fake", "cheap"));
+  assert.equal(sectionNote("reviewer", config), "reviews run on this chain instead of the boss");
+  // Deleting the last model is how you go back to the boss, not to "no review".
+  setChainModels(config, "reviewer", []);
+  assert.equal(sectionNote("reviewer", config), "no model here: the boss chain reviews");
+});
+
+test("no other section gets a note", () => {
+  const config = cfg();
+  for (const id of ["boss", "worker", "routing", "classifier", "ux", "save", "discard"] as const) {
+    assert.equal(sectionNote(id, config), "", id);
+  }
 });

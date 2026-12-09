@@ -84,6 +84,21 @@ export const sectionSummary = (id: Section, config: AutoConfig): string => {
 export const refLabel = (provider: string, model: string): string =>
   model.startsWith(`${provider}/`) ? model : `${provider}/${model}`;
 
+/**
+ * A line under a section's rows explaining what the section means.
+ *
+ * The reviewer section is the one that needs it: leaving it empty is meaningful,
+ * and that meaning (the boss reviews) is not visible in the rows themselves. The
+ * menu deletes the key when the last model goes, so "no model here" and "not
+ * configured" are the same state.
+ */
+export const sectionNote = (id: Section, config: AutoConfig): string => {
+  if (id !== "reviewer") return "";
+  return chainModels(config, "reviewer").length === 0
+    ? "no model here: the boss chain reviews"
+    : "reviews run on this chain instead of the boss";
+};
+
 /** The rows shown in the right pane for a section. */
 export function sectionRows(section: Section, config: AutoConfig, catalog: RegistryModel[] = []): string[] {
   switch (section) {

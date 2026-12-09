@@ -22,6 +22,7 @@ import {
   removeRef,
   sectionRows,
   sectionSummary,
+  sectionNote,
   setChainModels,
 } from "./menu-model.js";
 import type { SectionDef } from "./menu-model.js";
@@ -466,6 +467,11 @@ export class ConfigMenu extends Container implements Focusable {
     }
     if (rows.length > MAX_VISIBLE) {
       this.addChild(new Text(this.theme.muted(`  (${this.itemIndex + 1}/${rows.length})`), 0, 0));
+    }
+    const note = sectionNote(this.section.id, this.config);
+    if (note) {
+      this.addChild(new Spacer(1));
+      this.addChild(new Text(this.theme.muted(`  ${note}`), 0, 0));
     }
     this.addChild(new Spacer(1));
     this.addChild(new Text(this.theme.muted(this.itemHint()), 0, 0));

@@ -107,7 +107,14 @@ autorouter — configuration
   🚫 Discard & exit
 ```
 
-The reviewer section starts empty and adding the first model is what creates the key; deleting the last one removes it again, so "no reviewer" and "a reviewer with nothing in it" never get confused — the second one means the review is skipped.
+The reviewer section starts empty and adding the first model is what creates the key; deleting the last one removes it again, so "no reviewer" and "a reviewer with nothing in it" never get confused — the second one means the review is skipped. Opening the section says what the empty chain means, because that is the one place the rows cannot show it:
+
+```
+🔎 Reviewer chain (optional)
+→ + add model…
+
+  no model here: the boss chain reviews
+```
 
 | Key | Action |
 |---|---|
