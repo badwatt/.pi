@@ -22,8 +22,11 @@ export type ThinkingColor = "warning" | "accent" | "dim" | "muted";
 // ── Constants ──────────────────────────────────────────────────────────
 
 const CWD_SEGMENTS = 2;
-const PCT_WARNING = 50;
-const PCT_ERROR = 75;
+/** gentle-shell's thresholds, adopted so the two bars read the same: amber at 80,
+ *  red at 95. The old 50/75 warned so early that the colour stopped meaning
+ *  "act soon". */
+const PCT_WARNING = 80;
+const PCT_ERROR = 95;
 
 // ── Formatting ─────────────────────────────────────────────────────────
 
@@ -83,7 +86,7 @@ export const shortenCwd = (cwd: string): string => {
 };
 
 export const contextPercentColor = (percent: number): ContextColor =>
-  percent > PCT_ERROR ? "error" : percent > PCT_WARNING ? "warning" : "success";
+  percent >= PCT_ERROR ? "error" : percent >= PCT_WARNING ? "warning" : "success";
 
 /** Cells in the context gauge. Eight is enough to read at a glance without
  *  stealing the room the model and the counters need. */
@@ -198,11 +201,12 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
 };
 
 /**
- * The context segment: the gauge, then the percentage.
+ * The context segment, in gentle-shell's shape: `ctx ▰▰▰▰▱▱▱▱ 45%`.
  *
- * The input/output token counts that used to sit in front of it are gone on
- * request: the gauge already answers "how full is it", and the counts were the
- * widest part of the segment for a number nobody read at a glance.
+ * The `ctx` label is what makes the gauge readable on a footer that also carries
+ * a model, an elapsed time and a directory — without it the bar is a run of
+ * blocks with no owner. The input/output counts that used to sit here are gone on
+ * request; the gauge answers "how full is it" on its own.
  */
 export const renderTokenStats = (theme: Theme, percent: number): string =>
-  theme.fg(contextPercentColor(percent), `${contextBar(percent)} ${percent.toFixed(0)}%`);
+  theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)} ${percent.toFixed(0)}%`);

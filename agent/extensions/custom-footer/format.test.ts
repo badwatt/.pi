@@ -60,12 +60,13 @@ test("shortenCwd keeps the last two segments", () => {
   assert.equal(shortenCwd("/a/b/c"), "b/c");
 });
 
-test("contextPercentColor thresholds", () => {
+test("contextPercentColor thresholds match gentle-shell: amber at 80, red at 95", () => {
   assert.equal(contextPercentColor(0), "success");
-  assert.equal(contextPercentColor(50), "success");
-  assert.equal(contextPercentColor(51), "warning");
-  assert.equal(contextPercentColor(75), "warning");
-  assert.equal(contextPercentColor(76), "error");
+  assert.equal(contextPercentColor(79), "success");
+  assert.equal(contextPercentColor(80), "warning");
+  assert.equal(contextPercentColor(94), "warning");
+  assert.equal(contextPercentColor(95), "error");
+  assert.equal(contextPercentColor(100), "error");
 });
 
 test("thinkingColor", () => {
@@ -109,9 +110,10 @@ test("renderModel with and without provider", () => {
   assert.equal(renderModel(theme, { id: "gpt" }, "off"), "[muted:◆] [accent:gpt]");
 });
 
-test("renderTokenStats shows the gauge and the percentage, nothing in front", () => {
-  assert.equal(renderTokenStats(theme, 80), "[error:▰▰▰▰▰▰▱▱ 80%]");
-  assert.equal(renderTokenStats(theme, 50), "[success:▰▰▰▰▱▱▱▱ 50%]");
+test("renderTokenStats is the gentle-shell gauge: label, bar, space, percentage", () => {
+  assert.equal(renderTokenStats(theme, 95), "[error:ctx ▰▰▰▰▰▰▰▰ 95%]");
+  assert.equal(renderTokenStats(theme, 80), "[warning:ctx ▰▰▰▰▰▰▱▱ 80%]");
+  assert.equal(renderTokenStats(theme, 50), "[success:ctx ▰▰▰▰▱▱▱▱ 50%]");
 });
 
 test("contextBar fills in proportion, and never the wrong length", () => {
