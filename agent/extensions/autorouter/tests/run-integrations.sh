@@ -23,6 +23,7 @@ TESTS=(
   reviewer-chain
   partial-handoff
   noop-escalation
+  classifier-context
 )
 
 passed=0

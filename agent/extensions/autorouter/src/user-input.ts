@@ -17,6 +17,7 @@
  */
 
 import type { ClassifierResultLike } from "./types.js";
+import { clip } from "./truncate.js";
 
 export const USER_QUESTION = "needs_user";
 
@@ -47,8 +48,8 @@ export interface UserContextLike {
 export function buildUserContext(task: string, bossMessage: string): UserContextLike {
   return {
     state: {
-      task: task.slice(0, 8_000),
-      boss_message: bossMessage.slice(0, 8_000),
+      task: clip(task, 8_000),
+      boss_message: clip(bossMessage, 8_000),
     },
     questions: {
       needs_user: {

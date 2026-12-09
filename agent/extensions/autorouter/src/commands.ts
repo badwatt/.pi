@@ -13,6 +13,7 @@ import { piThinkingLevels } from "./effort-pi.js";
 import { isPiDefault, PI_DEFAULT, type PiDefaults } from "./pi-default.js";
 import { describeState } from "./status.js";
 import { formatLedger, type Ledger } from "./ledger.js";
+import { formatAccuracy, type Accuracy } from "./accuracy.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { promoteRef } from "./tui/menu-model.js";
 import { reviewerConflicts, sharedModels, unresolvedModels } from "./validate.js";
@@ -30,6 +31,8 @@ export interface CommandDeps {
   set log(on: boolean);
   get state(): AutoState;
   get ledger(): Ledger;
+  /** Whether the effort verdicts held up, per session. */
+  get accuracy(): Accuracy;
   get piDefaults(): PiDefaults | null;
   registry(ctx: any): ModelRegistryLike | undefined;
   /** Price list of the model this task would have run on without the router. */
@@ -187,10 +190,12 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
           : null;
         const shared = sharedModels(deps.config);
         const selfReview = reviewerConflicts(deps.config);
+        const ratio = formatAccuracy(deps.accuracy);
         ctx.ui.notify(
           `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}` +
             (reviewer ? ` · reviewer: ${reviewer}` : "") +
             `\n${describeState(deps.state)}\n${formatLedger(deps.ledger, deps.baselinePricing(ctx))}` +
+            (ratio ? `\n${ratio}` : "") +
             (shared.length > 0
               ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
               : "") +

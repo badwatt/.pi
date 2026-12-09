@@ -13,6 +13,7 @@ import type {
   ModelRef,
   ModelRegistryLike,
 } from "./types.js";
+import { clip } from "./truncate.js";
 
 export const EFFORT_QUESTION = "effort";
 
@@ -27,15 +28,24 @@ export const EFFORT_CRITERIA = {
 } as const;
 
 export interface EffortContextLike {
-  state: { prompt: string };
+  state: { prompt: string; conversation?: string };
   questions: {
     effort: { type: "choice"; instructions: string; criteria: Record<string, string> };
   };
 }
 
-export function buildEffortContext(prompt: string): EffortContextLike {
+/**
+ * Build the effort context with an optional slice of the conversation.
+ *
+ * The classifier is asked about ONE message, but a reply like "now add the
+ * test" or "yes, do it" means nothing on its own. The history is therefore a
+ * bounded tail of what the user and the assistant already said, with the first
+ * user message kept so the task is never lost to the window.
+ */
+export function buildEffortContext(prompt: string, conversation?: string): EffortContextLike {
+  const history = conversation?.trim();
   return {
-    state: { prompt: prompt.slice(0, 16_000) },
+    state: { prompt: clip(prompt, 16_000), ...(history ? { conversation: clip(history, 4_000) } : {}) },
     questions: {
       effort: { type: "choice", instructions: EFFORT_INSTRUCTIONS, criteria: { ...EFFORT_CRITERIA } },
     },

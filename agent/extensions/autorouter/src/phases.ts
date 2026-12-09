@@ -8,6 +8,7 @@
  */
 
 import type { Effort, Phase, RoleModel } from "./types.js";
+import type { EffortVerdict } from "./accuracy.js";
 
 /** Why the boss is reviewing: a failed worker run, the changes it made, the
  * worker's question, or a worker that reports its checks did not run. */
@@ -87,6 +88,11 @@ export interface AutoState {
   /** The worker's own report that its checks did not run, or null. */
   partial: PartialReport | null;
   /**
+   * The effort verdict this task started with, so the router can tell afterwards
+   * whether a `direct` held up. Null before the first verdict.
+   */
+  startedEffort: EffortVerdict | null;
+  /**
    * The worker chain was already escalated once for this task because the worker
    * produced nothing. Bounds the escalation so a dead chain cannot make the
    * router re-run the same task for every model in it.
@@ -136,6 +142,7 @@ export const createState = (
   reviewReason: null,
   reviewSkipped: false,
   partial: null,
+  startedEffort: null,
   workerEscalated: false,
   changeSummary: null,
   bossQuestion: null,
@@ -252,6 +259,9 @@ export const recordTask = (s: AutoState, task: string): void => {
   // task's plan behind would show its steps to this task's review.
   s.askedBoss = 0;
   s.rounds = 0;
+  // A correction belongs to the task that asked for it. Leaving the flag set
+  // after the task ended made the NEXT task abort with "correction made no
+  // verifiable progress" whenever it legitimately changed nothing.
   s.correctionPending = false;
   setPlan(s, null);
 };
@@ -410,6 +420,7 @@ export const finish = (s: AutoState): void => {
   s.reviewReason = null;
   s.reviewSkipped = false;
   s.partial = null;
+  s.startedEffort = null;
   s.workerEscalated = false;
   s.changeSummary = null;
   s.bossQuestion = null;

@@ -36,7 +36,9 @@ import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
 import { pickReviewer } from "./reviewer.js";
+import { emptyAccuracy, formatAccuracy, noteEffort, noteEscalation, type Accuracy } from "./accuracy.js";
 import { buildEffortContext, effortWhenUnavailable, mapEffort, resolveClassifiers } from "./classifier.js";
+import { buildConversation, dropCurrentPrompt, type Turn } from "./conversation.js";
 import { askDecision, decisionAvailable, type DecisionCooldowns } from "./decision.js";
 import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
@@ -115,6 +117,8 @@ interface Runtime {
   reviewedTree: string | null;
   /** What each role cost this task, and how many model switches it took. */
   ledger: Ledger;
+  /** Whether the effort verdicts held up, per session. */
+  accuracy: Accuracy;
   /**
    * The physical model route() last chose for this task, with its context
    * window when the catalog declares one. Null until the task's first request.
@@ -154,6 +158,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     treeBaseline: null,
     reviewedTree: null,
     ledger: emptyLedger(),
+    accuracy: emptyAccuracy(),
     routed: null,
     reviewDegraded: false,
     classifierUnavailable: false,
@@ -277,7 +282,15 @@ export default function autorouter(pi: ExtensionAPI): void {
 
   /** End of task: the user gets their model and their tools back. */
   async function finishTask(ctx: any): Promise<void> {
+    // A task that started `direct` and ended up needing the boss was misrouted:
+    // count it before the state resets, so the ratio is honest.
+    const started = rt.state.startedEffort;
+    if (started === "direct" && (rt.state.rounds > 0 || rt.state.askedBoss > 0)) {
+      noteEscalation(rt.accuracy, "direct");
+    }
     log(formatLedger(rt.ledger, baselinePricing(ctx)));
+    const ratio = formatAccuracy(rt.accuracy);
+    if (ratio) log(ratio);
     finish(rt.state);
     rt.retryQueued = false;
     rt.autoHandoffDone = false;
@@ -676,7 +689,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     const effort = await askDecision(
       registry(ctx),
       endpoints,
-      buildEffortContext(event.prompt),
+      buildEffortContext(event.prompt, conversationBefore(ctx, event.prompt)),
       { timeoutMs: rt.config.routing.classifier.timeoutMs, cooldowns: rt.decisionCooldowns, now },
       (raw) => mapEffort(raw, rt.config.routing.minConfidence),
     );
@@ -694,6 +707,10 @@ export default function autorouter(pi: ExtensionAPI): void {
       ? { effort: effortWhenUnavailable(classifierConfigured), via: "fallback" as const }
       : { ...effort, via: "decision" as const };
     const startPhase = phaseForEffort(verdict.effort);
+    // The verdict is recorded here so its outcome can be checked when the task
+    // ends: a `direct` that needed the boss afterwards was a wrong call.
+    rt.state.startedEffort = verdict.effort;
+    noteEffort(rt.accuracy, verdict.effort);
     log(`effort=${verdict.effort} via=${verdict.via} conf=${verdict.confidence ?? "?"} → ${startPhase}`);
 
     if (startPhase === "work") {
@@ -718,6 +735,32 @@ export default function autorouter(pi: ExtensionAPI): void {
       ctx.ui.notify(`autorouter: 🧠 planning on ${rt.state.boss?.modelId ?? "?"}`, "info");
     }
   }));
+
+  /**
+   * The conversation the effort classifier gets to see.
+   *
+   * The newest message arrives as `event.prompt`, so only what came before it
+   * belongs here: without it, "now add the test" is classified as if it were a
+   * first request. Best-effort — a session that cannot be read simply gets no
+   * history, which is the behaviour before this existed.
+   */
+  function conversationBefore(ctx: any, prompt: string): string {
+    try {
+      const branch = ctx?.sessionManager?.getBranch?.() ?? [];
+      const turns: Turn[] = [];
+      for (const entry of branch) {
+        if (entry?.type !== "message") continue;
+        const message = entry.message;
+        const role = message?.role;
+        if (role !== "user" && role !== "assistant") continue;
+        turns.push({ role, text: messageText(message) });
+      }
+      // The message being classified belongs to the prompt, not the history.
+      return buildConversation(dropCurrentPrompt(turns, prompt));
+    } catch {
+      return "";
+    }
+  }
 
   // ── Phase instruction, per request ───────────────────────────
   //
@@ -1277,6 +1320,9 @@ export default function autorouter(pi: ExtensionAPI): void {
     },
     get ledger() {
       return rt.ledger;
+    },
+    get accuracy() {
+      return rt.accuracy;
     },
     get piDefaults() {
       return rt.piDefaults;
