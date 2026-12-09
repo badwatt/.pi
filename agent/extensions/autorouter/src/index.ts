@@ -54,7 +54,6 @@ import {
   phaseForEffort,
   recordTask,
   recordDoneSteps,
-  recordPartial,
   recordToolResult,
   startChangeReview,
   startPartialReview,
