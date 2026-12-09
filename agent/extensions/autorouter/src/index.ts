@@ -36,7 +36,7 @@ import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
 import { pickReviewer } from "./reviewer.js";
-import { emptyAccuracy, formatAccuracy, noteEffort, noteEscalation, type Accuracy } from "./accuracy.js";
+import { emptyAccuracy, formatAccuracy, noteEffort, noteOutcome, type Accuracy } from "./accuracy.js";
 import { buildEffortContext, effortWhenUnavailable, mapEffort, resolveClassifiers } from "./classifier.js";
 import { buildConversation, dropCurrentPrompt, type Turn } from "./conversation.js";
 import { clip } from "./truncate.js";
@@ -283,11 +283,13 @@ export default function autorouter(pi: ExtensionAPI): void {
 
   /** End of task: the user gets their model and their tools back. */
   async function finishTask(ctx: any): Promise<void> {
-    // A task that started `direct` and ended up needing the boss was misrouted:
-    // count it before the state resets, so the ratio is honest.
+    // A task that started `direct` and ended up needing the boss was misrouted.
+    // A worker that asked for a decision is a routing miss; a review is the
+    // verification policy working, so the two are counted apart.
     const started = rt.state.startedEffort;
-    if (started === "direct" && (rt.state.rounds > 0 || rt.state.askedBoss > 0)) {
-      noteEscalation(rt.accuracy, "direct");
+    if (started === "direct") {
+      if (rt.state.askedBoss > 0) noteOutcome(rt.accuracy, "direct", "asked");
+      else if (rt.state.rounds > 0) noteOutcome(rt.accuracy, "direct", "reviewed");
     }
     log(formatLedger(rt.ledger, baselinePricing(ctx)));
     const ratio = formatAccuracy(rt.accuracy);
@@ -973,7 +975,7 @@ export default function autorouter(pi: ExtensionAPI): void {
       // No replacement: report and stop cleanly rather than loop.
       await finishTask(ctx);
       if (rt.config.ux.toast) {
-        ctx.ui.notify(`autorouter: task stopped — ${failure.message.slice(0, 120)}`, "warning");
+        ctx.ui.notify(`autorouter: task stopped — ${clip(failure.message, 120)}`, "warning");
       }
       return;
     }

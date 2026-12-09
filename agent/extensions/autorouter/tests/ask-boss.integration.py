@@ -123,7 +123,7 @@ def run_scenario(max_questions):
                 "maxAskBoss": max_questions,
                 "review": {"onComplex": False, "simpleMinFiles": 0, "confidence": 0.7},
             },
-            "ux": {"statusBar": False, "toast": False, "log": False},
+            "ux": {"statusBar": False, "toast": False, "log": True},
         }
         Path(cache, "config.json").write_text(json.dumps(config))
         plugin = Path(temp, "provider.ts")
@@ -181,6 +181,7 @@ def run_scenario(max_questions):
             thread.join(timeout=2)
 
         worker_requests = [r for r in Provider.requests if r.get("model") == "fake-worker"]
+        log_text = err_path.read_text()
         names = {tool.get("function", {}).get("name") for tool in worker_requests[0].get("tools", []) or []}
         if max_questions > 0:
             assert "ask_boss" in names, "ask_boss was not offered with a positive budget"
@@ -190,7 +191,12 @@ def run_scenario(max_questions):
             resumed = json.dumps(worker_requests[1])
             assert ANSWER in resumed, "boss answer was not included in the worker's resumed request"
             assert Path(repo, "marker.txt").read_text() == "worker completed\\n", "worker did not complete after the consultation"
+            # The task started `direct` and the worker had to ask: that is the
+            # routing miss the accuracy line exists to show.
+            assert "effort direct" in log_text, f"no effort line in the log: {log_text[-1500:]}"
+            assert "asked" in log_text, f"the consultation was not scored as asked: {log_text[-1500:]}"
             print("ASK_BOSS PASS: worker asked, boss answered, worker resumed with the answer and completed")
+            print("ACCURACY PASS: a direct task that had to ask is scored as a routing miss")
         else:
             assert "ask_boss" not in names, "ask_boss was offered when the budget was disabled"
             assert all(request.get("model") != "fake-boss" for request in Provider.requests), f"disabled scenario called the boss: {[request.get('model') for request in Provider.requests]}"

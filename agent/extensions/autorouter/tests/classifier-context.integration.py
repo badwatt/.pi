@@ -229,8 +229,11 @@ def main():
 
     # (b) A `direct` that needed the boss is scored as an escalation.
     assert "effort direct" in log_text, f"no effort line in the log: {log_text[-2000:]}"
-    assert "escalated" in log_text, f"the direct verdict was never scored: {log_text[-2000:]}"
-    print("ACCURACY PASS: a direct verdict that needed the boss is counted as escalated")
+    # This task ended in a review, not in a question: that is verification policy
+    # working, and the router must report it as such, not as a routing miss.
+    assert "reviewed" in log_text, f"the review was not scored: {log_text[-2000:]}"
+    assert "asked" not in log_text, f"a review was miscounted as a decision request: {log_text[-2000:]}"
+    print("ACCURACY PASS: a direct verdict that ended in a review is scored as reviewed, not as a miss")
 
 
 if __name__ == "__main__":

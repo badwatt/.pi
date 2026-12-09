@@ -5,14 +5,20 @@
  * worker or needs a plan first. Until now nothing checked whether that was
  * right, so `minConfidence` and the instructions could only be tuned by feel.
  *
- * The router already has the evidence. A turn that started `direct` and then
- * needed the boss anyway — a question, a failed run, a review — is a `direct`
- * that did not hold. This module just counts that, per session, so the ratio is
- * visible before anyone changes a threshold.
+ * A `direct` that went wrong fails in two different ways, and lumping them
+ * together makes the number useless:
  *
- * It is deliberately one-directional: a `plan` that turned out trivial is not
- * counted, because "the boss delegated one small step" is a legitimate plan and
- * the cheap direction is the one at risk.
+ *   - **asked** — the worker had to stop and ask the boss for a decision. The
+ *     routing was wrong: that task needed direction from the start.
+ *   - **reviewed** — the work ran and the boss looked at the result. That is the
+ *     verification policy doing its job, not evidence of a bad verdict.
+ *
+ * Only `asked` argues for a lower `minConfidence`. Counting reviews as routing
+ * failures would make a cautious review policy look like a misrouting problem.
+ *
+ * One-directional on purpose: a `plan` that turned out trivial is not counted,
+ * because "the boss delegated one small step" is a legitimate plan and the cheap
+ * direction is the one at risk.
  */
 
 export type EffortVerdict = "direct" | "plan";
@@ -20,8 +26,10 @@ export type EffortVerdict = "direct" | "plan";
 export interface EffortTally {
   /** Turns that started with this verdict. */
   total: number;
-  /** Of those, the ones that needed a boss turn after all. */
-  escalated: number;
+  /** Of those, the ones where the worker needed a decision from the boss. */
+  asked: number;
+  /** Of those, the ones the boss then reviewed. Verification, not misrouting. */
+  reviewed: number;
 }
 
 export interface Accuracy {
@@ -30,29 +38,37 @@ export interface Accuracy {
 }
 
 export const emptyAccuracy = (): Accuracy => ({
-  direct: { total: 0, escalated: 0 },
-  plan: { total: 0, escalated: 0 },
+  direct: { total: 0, asked: 0, reviewed: 0 },
+  plan: { total: 0, asked: 0, reviewed: 0 },
 });
 
 export const noteEffort = (accuracy: Accuracy, verdict: EffortVerdict): void => {
   accuracy[verdict].total += 1;
 };
 
-/** A `direct` that needed the boss. Ignored for `plan`: it already started there. */
-export const noteEscalation = (accuracy: Accuracy, verdict: EffortVerdict): void => {
-  accuracy[verdict].escalated += 1;
+/**
+ * Record how a `direct` task went wrong. `asked` wins when both happened: a task
+ * that needed a decision is a routing miss whatever the review did afterwards.
+ * Ignored for `plan`, which already started with the boss.
+ */
+export const noteOutcome = (accuracy: Accuracy, verdict: EffortVerdict, outcome: "asked" | "reviewed"): void => {
+  accuracy[verdict][outcome] += 1;
 };
 
-/** `direct 5 (2 escalated)` per verdict, or "" when nothing has run. */
+/** `direct 5 (1 asked, 2 reviewed)` per verdict, or "" when nothing has run. */
 export function formatAccuracy(accuracy: Accuracy): string {
   const parts: string[] = [];
   for (const verdict of ["direct", "plan"] as const) {
     const tally = accuracy[verdict];
     if (tally.total === 0) continue;
-    // Only `direct` can be escalated: a `plan` already started with the boss, so
-    // counting it there would report a failure that cannot happen.
-    const escalation = verdict === "direct" && tally.escalated > 0 ? ` (${tally.escalated} escalated)` : "";
-    parts.push(`${verdict} ${tally.total}${escalation}`);
+    // Only `direct` can be misrouted: a `plan` already started with the boss.
+    const details: string[] = [];
+    if (verdict === "direct") {
+      if (tally.asked > 0) details.push(`${tally.asked} asked`);
+      if (tally.reviewed > 0) details.push(`${tally.reviewed} reviewed`);
+    }
+    const suffix = details.length > 0 ? ` (${details.join(", ")})` : "";
+    parts.push(`${verdict} ${tally.total}${suffix}`);
   }
   return parts.length > 0 ? `effort ${parts.join(" · ")}` : "";
 }
