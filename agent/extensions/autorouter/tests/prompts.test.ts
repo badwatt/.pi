@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createState } from "../src/phases.ts";
 import { phaseInstruction } from "../src/prompts.ts";
 import { withSystemInstruction } from "../src/system-prompt.ts";
+import { clip } from "../src/truncate.ts";
 
 test("the request transcript carries the active role and delegated task", () => {
   const base = [{ role: "system", content: "base instructions", metadata: "preserved" }];
@@ -104,4 +105,26 @@ test("a short change summary is delivered untouched", () => {
   state.changeSummary = "files: a.ts";
   const out = phaseInstruction(state) ?? "";
   assert.doesNotMatch(out, /truncated/);
+});
+
+test("a cut failure message tells the reviewer it was cut", () => {
+  const state = createState(2, null, 2);
+  state.phase = "review";
+  state.reviewReason = "failure";
+  // The router stores the error already clipped at 500, so the prompt shows a
+  // partial error only when the marker survived that first cut.
+  state.lastError = clip("boom: ".repeat(400), 500);
+  const out = phaseInstruction(state) ?? "";
+  assert.match(out, /truncated\)/);
+  assert.match(out, /more characters/);
+});
+
+test("a short failure message reaches the reviewer untouched", () => {
+  const state = createState(2, null, 2);
+  state.phase = "review";
+  state.reviewReason = "failure";
+  state.lastError = "tool error: tests failed";
+  const out = phaseInstruction(state) ?? "";
+  assert.doesNotMatch(out, /truncated/);
+  assert.match(out, /tests failed/);
 });

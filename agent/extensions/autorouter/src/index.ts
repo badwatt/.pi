@@ -39,6 +39,7 @@ import { pickReviewer } from "./reviewer.js";
 import { emptyAccuracy, formatAccuracy, noteEffort, noteEscalation, type Accuracy } from "./accuracy.js";
 import { buildEffortContext, effortWhenUnavailable, mapEffort, resolveClassifiers } from "./classifier.js";
 import { buildConversation, dropCurrentPrompt, type Turn } from "./conversation.js";
+import { clip } from "./truncate.js";
 import { askDecision, decisionAvailable, type DecisionCooldowns } from "./decision.js";
 import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
@@ -832,7 +833,10 @@ export default function autorouter(pi: ExtensionAPI): void {
       : typeof event?.content === "string"
         ? event.content
         : "";
-    recordToolResult(rt.state, event?.isError === true, text.slice(0, 500));
+    // The error text is what the boss reads when it reviews the failure, so a
+    // cut one says how much it lost: a bare 500-character slice read as if the
+    // whole error had been shown.
+    recordToolResult(rt.state, event?.isError === true, clip(text, 500));
     // A FAILED write did not change anything, so it must not count as activity:
     // otherwise a worker whose only edit was rejected would look productive.
     if (event?.isError !== true) noteActivity(rt.activity, event?.toolName, event?.input);
