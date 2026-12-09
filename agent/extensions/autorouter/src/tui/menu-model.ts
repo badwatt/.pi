@@ -7,7 +7,12 @@
 
 import type { AutoConfig, ModelRef, RegistryModel, ThinkingLevel } from "../types.js";
 
-export type Section = "boss" | "worker" | "routing" | "classifier" | "ux" | "save" | "discard";
+export type ChainSection = "boss" | "worker" | "reviewer";
+export type Section = ChainSection | "routing" | "classifier" | "ux" | "save" | "discard";
+
+/** Sections whose rows are a model chain, edited the same way. */
+export const isChainSection = (id: Section): id is ChainSection =>
+  id === "boss" || id === "worker" || id === "reviewer";
 
 export interface SectionDef {
   id: Section;
@@ -17,6 +22,7 @@ export interface SectionDef {
 export const SECTIONS: SectionDef[] = [
   { id: "boss", label: "🧠 Boss chain" },
   { id: "worker", label: "🦾 Worker chain" },
+  { id: "reviewer", label: "🔎 Reviewer chain (optional)" },
   { id: "routing", label: "🎛  Routing" },
   { id: "classifier", label: "🧭 Classifier" },
   { id: "ux", label: "🎨 UX" },
@@ -28,11 +34,35 @@ export const SECTIONS: SectionDef[] = [
 export const ADD_ROW = "+ add model…";
 export const ADD_CLASSIFIER_ROW = "+ add classifier…";
 
+/**
+ * The models of a chain section, read-only.
+ *
+ * `reviewer` is optional and its absence is meaningful ("the boss reviews"), so
+ * rendering must not create the key: only an explicit edit does.
+ */
+export const chainModels = (config: AutoConfig, id: ChainSection): ModelRef[] =>
+  id === "reviewer" ? (config.reviewer?.models ?? []) : config[id].models;
+
+/**
+ * Replace a chain's models. Removing the last reviewer deletes the key, which is
+ * how "no reviewer configured" is spelled — an empty list would otherwise read
+ * as a reviewer chain that is configured and unusable.
+ */
+export const setChainModels = (config: AutoConfig, id: ChainSection, models: ModelRef[]): void => {
+  if (id !== "reviewer") {
+    config[id].models = models;
+    return;
+  }
+  if (models.length === 0) delete config.reviewer;
+  else config.reviewer = { models };
+};
+
 export const sectionSummary = (id: Section, config: AutoConfig): string => {
   switch (id) {
     case "boss":
     case "worker":
-      return `${config[id].models.length}`;
+    case "reviewer":
+      return `${chainModels(config, id).length}`;
     case "routing":
       return `${config.routing.minConfidence.toFixed(2)} · ${config.routing.maxRounds} round(s)`;
     case "classifier":
@@ -59,7 +89,8 @@ export function sectionRows(section: Section, config: AutoConfig, catalog: Regis
   switch (section) {
     case "boss":
     case "worker":
-      return [ADD_ROW, ...config[section].models.map((m, i) => {
+    case "reviewer":
+      return [ADD_ROW, ...chainModels(config, section).map((m, i) => {
         const model = catalog.find((candidate) => candidate.provider === m.provider && candidate.id === m.model);
         const supported = model?.thinkingLevels ?? null;
         const effort = m.thinkingLevel === undefined

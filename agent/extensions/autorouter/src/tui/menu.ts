@@ -15,11 +15,14 @@ import { bindMatches, isCancelKey, menuKey } from "./keys.js";
 import {
   SECTIONS,
   addRef,
+  chainModels,
   cycleThinkingLevel,
+  isChainSection,
   moveRef,
   removeRef,
   sectionRows,
   sectionSummary,
+  setChainModels,
 } from "./menu-model.js";
 import type { SectionDef } from "./menu-model.js";
 import type { AutoConfig, ClassifierModel, RegistryModel } from "../types.js";
@@ -130,12 +133,15 @@ export class ConfigMenu extends Container implements Focusable {
 
   private cycleCurrentEffort(): void {
     const section = this.section.id;
-    if ((section !== "boss" && section !== "worker") || this.itemIndex === 0) return;
+    if (!isChainSection(section) || this.itemIndex === 0) return;
     const index = this.itemIndex - 1;
-    const ref = this.config[section].models[index];
+    const models = chainModels(this.config, section);
+    const ref = models[index];
     if (!ref) return;
     const model = this.models.find((candidate) => candidate.provider === ref.provider && candidate.id === ref.model);
-    this.config[section].models[index] = cycleThinkingLevel(ref, model);
+    const next = [...models];
+    next[index] = cycleThinkingLevel(ref, model);
+    setChainModels(this.config, section, next);
     this.rebuild();
   }
 
@@ -226,7 +232,7 @@ export class ConfigMenu extends Container implements Focusable {
   private activate(): void {
     const section = this.section.id;
     const row = this.itemIndex;
-    if (section === "boss" || section === "worker") {
+    if (isChainSection(section)) {
       if (row === 0) {
         this.openPicker("chat");
         return;
@@ -275,8 +281,8 @@ export class ConfigMenu extends Container implements Focusable {
   private removeCurrent(): void {
     const section = this.section.id;
     const modelIndex = this.itemIndex - 1;
-    if (section === "boss" || section === "worker") {
-      this.config[section].models = removeRef(this.config[section].models, modelIndex);
+    if (isChainSection(section)) {
+      setChainModels(this.config, section, removeRef(chainModels(this.config, section), modelIndex));
     } else if (section === "classifier") {
       this.config.routing.classifier.models = removeRef(
         this.config.routing.classifier.models,
@@ -290,8 +296,8 @@ export class ConfigMenu extends Container implements Focusable {
   private reorderCurrent(delta: -1 | 1): void {
     const section = this.section.id;
     const modelIndex = this.itemIndex - 1;
-    if (section === "boss" || section === "worker") {
-      this.config[section].models = moveRef(this.config[section].models, modelIndex, delta);
+    if (isChainSection(section)) {
+      setChainModels(this.config, section, moveRef(chainModels(this.config, section), modelIndex, delta));
       const rows = this.rows().length;
       this.itemIndex = Math.min(rows - 1, Math.max(1, this.itemIndex + delta));
     } else if (section === "classifier") {
@@ -377,11 +383,11 @@ export class ConfigMenu extends Container implements Focusable {
           picked.id,
         );
         this.config.routing.classifier.mode = "decision";
-      } else if (this.section.id === "boss" || this.section.id === "worker") {
-        this.config[this.section.id].models = addRef(
-          this.config[this.section.id].models,
-          picked.provider,
-          picked.id,
+      } else if (isChainSection(this.section.id)) {
+        setChainModels(
+          this.config,
+          this.section.id,
+          addRef(chainModels(this.config, this.section.id), picked.provider, picked.id),
         );
       }
     }
@@ -416,7 +422,7 @@ export class ConfigMenu extends Container implements Focusable {
 
   private itemHint(): string {
     const section = this.section.id;
-    if (section === "boss" || section === "worker") {
+    if (isChainSection(section)) {
       return this.itemIndex === 0
         ? "j/k move · l/Enter add model · h back"
         : "j/k move · d delete · J/K reorder · e effort · h back";

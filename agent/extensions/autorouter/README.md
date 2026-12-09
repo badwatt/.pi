@@ -98,12 +98,15 @@ In `/autorouter`, select a boss/worker entry and press `e` to cycle through `inh
 autorouter — configuration
 ▸ 🧠 Boss chain  (1)
   🦾 Worker chain  (2)
+  🔎 Reviewer chain (optional)  (0)
   🎛  Routing  (0.50 · 2 round(s))
   🧭 Classifier  (1 model(s))
   🎨 UX  (status toast)
   💾 Save & exit
   🚫 Discard & exit
 ```
+
+The reviewer section starts empty and adding the first model is what creates the key; deleting the last one removes it again, so "no reviewer" and "a reviewer with nothing in it" never get confused — the second one means the review is skipped.
 
 | Key | Action |
 |---|---|

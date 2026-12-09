@@ -5,12 +5,15 @@ import {
   ADD_ROW,
   SECTIONS,
   addRef,
+  chainModels,
+  isChainSection,
   cycleThinkingLevel,
   moveRef,
   promoteRef,
   removeRef,
   sectionRows,
   sectionSummary,
+  setChainModels,
 } from "../src/tui/menu-model.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 
@@ -118,4 +121,40 @@ test("a model id that already carries its provider is not doubled", () => {
   const c = cfg();
   c.worker.models = [{ provider: "openrouter", model: "openrouter/auto-beta", priority: 1 }];
   assert.deepEqual(sectionRows("worker", c), [ADD_ROW, "1. openrouter/auto-beta · effort inherit"]);
+});
+
+test("the reviewer chain is optional and rendering it does not create it", () => {
+  const config = { ...cfg() } as never;
+  assert.equal("reviewer" in (config as object), false);
+  // Showing the section must not turn "no reviewer" into "an empty reviewer".
+  assert.equal(sectionSummary("reviewer", config as never), "0");
+  assert.deepEqual(sectionRows("reviewer", config as never), [ADD_ROW]);
+  assert.equal("reviewer" in (config as object), false);
+});
+
+test("adding a reviewer creates the key, removing the last deletes it again", () => {
+  const config = cfg() as never;
+  setChainModels(config as never, "reviewer", addRef([], "fake", "cheap"));
+  assert.deepEqual((config as never as { reviewer: { models: ModelRef[] } }).reviewer.models.map((m) => m.model), ["cheap"]);
+  assert.equal(sectionSummary("reviewer", config as never), "1");
+  assert.match(sectionRows("reviewer", config as never)[1] ?? "", /cheap/);
+  // An empty reviewer list would read as "configured but unusable": delete the key.
+  setChainModels(config as never, "reviewer", []);
+  assert.equal("reviewer" in (config as object), false);
+});
+
+test("boss and worker chains are edited through the same helpers", () => {
+  const config = cfg() as never;
+  setChainModels(config as never, "worker", addRef(chainModels(config as never, "worker"), "fake", "w2"));
+  assert.equal(chainModels(config as never, "worker").length, 1);
+  assert.equal(sectionSummary("worker", config as never), "1");
+});
+
+test("only chain sections are chain sections", () => {
+  assert.equal(isChainSection("boss"), true);
+  assert.equal(isChainSection("worker"), true);
+  assert.equal(isChainSection("reviewer"), true);
+  assert.equal(isChainSection("routing"), false);
+  assert.equal(isChainSection("classifier"), false);
+  assert.equal(isChainSection("ux"), false);
 });
