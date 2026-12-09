@@ -15,7 +15,7 @@ import { describeState } from "./status.js";
 import { formatLedger, type Ledger } from "./ledger.js";
 import { formatAccuracy, accuracyHint, type Accuracy } from "./accuracy.js";
 import { createConfigMenu } from "./tui/menu.js";
-import { promoteRef } from "./tui/menu-model.js";
+import { promoteRef, setChainModels } from "./tui/menu-model.js";
 import { reviewerConflicts, sharedModels, unresolvedModels } from "./validate.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RegistryModel } from "./types.js";
 import type { AutoState } from "./phases.js";
@@ -100,7 +100,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
   async function openMenu(ctx: any): Promise<void> {
     if (ctx.mode !== "tui") {
       ctx.ui.notify(
-        "autorouter: the configuration menu needs the TUI. Use /autorouter status, on, off, boss <p/m>, worker <p/m>.",
+        "autorouter: the configuration menu needs the TUI. Use /autorouter status, on, off, boss <p/m>, worker <p/m>, reviewer <p/m>.",
         "info",
       );
       return;
@@ -225,7 +225,7 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
         ctx.ui.notify("autorouter: parked task discarded", "info");
         return;
       }
-      if (arg === "boss" || arg === "worker") {
+      if (arg === "boss" || arg === "worker" || arg === "reviewer") {
         const ref = rest[0] ?? "";
         const [provider, ...modelParts] = ref.split("/");
         const model = modelParts.join("/");
@@ -237,12 +237,17 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
           ctx.ui.notify(`autorouter: ${provider}/${model} is not a model this session can use`, "warning");
           return;
         }
-        deps.config[arg].models = promoteRef(deps.config[arg].models, provider, model);
+        // `reviewer` is optional, so writing it goes through setChainModels:
+        // the key only exists while it has models.
+        const models = arg === "reviewer"
+          ? promoteRef(deps.config.reviewer?.models ?? [], provider, model)
+          : promoteRef(deps.config[arg].models, provider, model);
+        setChainModels(deps.config, arg, models);
         await saveAndApply(ctx);
         ctx.ui.notify(`autorouter: ${arg} chain starts with ${provider}/${model}`, "info");
         return;
       }
-      ctx.ui.notify("autorouter: usage /autorouter [status|on|off|cancel|boss <p/m>|worker <p/m>]", "info");
+      ctx.ui.notify("autorouter: usage /autorouter [status|on|off|cancel|boss <p/m>|worker <p/m>|reviewer <p/m>]", "info");
     },
   });
 }
