@@ -345,3 +345,13 @@ test("a partial review still counts against the round cap", () => {
   s.phase = "work";
   assert.equal(startPartialReview(s, boss, { reason: "again", unverified: [] }, null), false);
 });
+
+test("a reported gap does not leak into the corrected run", () => {
+  const s = createState(2);
+  startWork(s, worker, "do it");
+  recordPartial(s, { reason: "npm is not installed", unverified: ["npm test"] });
+  assert.equal(startPartialReview(s, boss, s.partial!, "files: a.ts"), true);
+  // The boss delegates a correction: the next run has no report of its own yet.
+  assert.equal(handoffToWork(s, worker, "1. install npm and rerun the tests"), true);
+  assert.equal(s.partial, null);
+});

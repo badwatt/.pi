@@ -250,6 +250,10 @@ export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.askedUser = false;
   s.reviewReason = null;
   s.changeSummary = null;
+  // A report belongs to the run that made it. Leaving it set would tell the next
+  // worker turn not to report again, and would force every later review to look
+  // at a gap that the correction may well have closed.
+  s.partial = null;
 };
 
 /** Remember the user's request, for the review prompt later in the task. */
