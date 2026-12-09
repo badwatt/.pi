@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 QUESTION = "why does the footer hide the model"
 WORK = "create marker.txt with the worker"
+CONSULT = "explain the footer and fix the typo it shows"
 
 PLUGIN = r'''
 import { writeFileSync } from "node:fs";
@@ -49,7 +50,7 @@ export default (pi) => {
     classifiers: { "fake-classify": { classify: async (_model, context) => {
       const prompt = String(context?.state?.prompt ?? "");
       // The question asks for information; the other request asks for work.
-      const choice = prompt.startsWith("why") ? "answer" : "direct";
+      const choice = prompt.startsWith("why") || prompt.startsWith("explain") ? "answer" : "direct";
       writeFileSync(join(process.env.SCRATCH_DIR, `choice-${choice}-${Date.now()}.txt`), prompt);
       return {
         api: "fake-classify", provider: "fake-judge", model: "mock", stopReason: "stop",
@@ -73,6 +74,9 @@ export default (pi) => {
 class Provider(BaseHTTPRequestHandler):
     requests = []
     served = {}
+    # How the boss behaves on its first turn of a prompt: answer in text, or
+    # discover work and delegate it.
+    boss_mode = "answer"
 
     def log_message(self, *_args):
         pass
@@ -88,6 +92,14 @@ class Provider(BaseHTTPRequestHandler):
             delta = {"role": "assistant", "tool_calls": [{
                 "index": 0, "id": "m", "type": "function",
                 "function": {"name": "write_marker", "arguments": json.dumps({"text": "worker"})},
+            }]}
+            finish = "tool_calls"
+        elif model == "fake-boss" and done == 0 and Provider.boss_mode == "delegate":
+            # The boss decided there IS work after all, from an answer turn.
+            delta = {"role": "assistant", "tool_calls": [{
+                "index": 0, "id": "d", "type": "function",
+                "function": {"name": "delegate_to_worker",
+                             "arguments": json.dumps({"task": "Use write_marker to create marker.txt."})},
             }]}
             finish = "tool_calls"
         elif model == "fake-boss" and done == 0:
@@ -185,9 +197,25 @@ def run():
                         raise RuntimeError(f"pi did not settle on the question; stderr: {err_path.read_text()[-3000:]}")
                     after_question = list(Provider.requests)
                     marker_after_question = Path(repo, "marker.txt").exists()
+
+                    Provider.served = {}
                     cursor, settled = send_prompt(proc, output, cursor, WORK, time.time() + 60)
                     if not settled:
                         raise RuntimeError(f"pi did not settle on the work; stderr: {err_path.read_text()[-3000:]}")
+                    marker_after_work = Path(repo, "marker.txt").exists()
+                    work_requests = list(Provider.requests)
+
+                    # An `answer` turn where the boss finds real work must still be
+                    # able to delegate — otherwise the instruction and the tool
+                    # disagree and the work is silently dropped.
+                    Path(repo, "marker.txt").unlink(missing_ok=True)
+                    Provider.served = {}
+                    Provider.boss_mode = "delegate"
+                    cursor, settled = send_prompt(proc, output, cursor, CONSULT, time.time() + 60)
+                    if not settled:
+                        raise RuntimeError(f"pi did not settle on the consult; stderr: {err_path.read_text()[-3000:]}")
+                    marker_after_consult = Path(repo, "marker.txt").exists()
+                    consult_requests = list(Provider.requests)[len(work_requests):]
                 finally:
                     proc.terminate()
                     try:
@@ -204,13 +232,21 @@ def run():
         # The temp directory is deleted when this block exits, so the file check has
         # to happen while it still exists.
         marker_written = Path(repo, "marker.txt").exists()
-        return after_question, list(Provider.requests), log_text, marker_after_question, marker_written
+        return (
+            after_question,
+            list(Provider.requests),
+            log_text,
+            marker_after_question,
+            marker_after_work,
+            marker_after_consult,
+            consult_requests,
+        )
 
 
 def main():
     if not shutil.which("pi"):
         raise RuntimeError("pi executable is required for this integration test")
-    question_requests, all_requests, log_text, marker_after_question, marker_written = run()
+    question_requests, all_requests, log_text, marker_after_question, marker_after_work, marker_after_consult, consult_requests = run()
 
     # (a) The question went to the boss only. The worker would have written a file.
     assert "fake-boss" in question_requests, f"the question never reached the boss: {question_requests}"
@@ -221,11 +257,16 @@ def main():
     assert "effort=answer" in log_text, f"the answer verdict was not used: {log_text[-2000:]}"
     print("ANSWER PASS: a question is answered by the boss, never handed to the worker")
 
+    # (c) An answer turn that finds real work can still delegate.
+    assert "fake-worker" in consult_requests, f"the boss could not delegate from an answer turn: {consult_requests}"
+    assert marker_after_consult, "the delegated work never ran"
+    print("ANSWER PASS: an answer turn that finds work can still delegate it")
+
     # (b) The work request still starts on the worker.
     try:
         assert "effort=direct" in log_text, f"the work request was not classified as direct: {log_text[-2000:]}"
         assert "fake-worker" in all_requests, f"the work request never reached the worker: {all_requests}"
-        assert marker_written, "the worker did not act on the work request"
+        assert marker_after_work, "the worker did not act on the work request"
     except AssertionError:
         print("--- requests ---", all_requests)
         print("--- log tail ---", log_text[-1500:])

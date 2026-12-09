@@ -17,6 +17,7 @@ import {
 } from "./prompts.js";
 import {
   handoffToWork,
+  isBossPhase,
   markAnswered,
   markAskedUser,
   recordPartial,
@@ -69,7 +70,10 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
         if (!task) {
           return { content: [{ type: "text", text: "delegate_to_worker needs a non-empty task." }], isError: true };
         }
-        if (deps.state.phase !== "plan" && deps.state.phase !== "review") {
+        // An answer turn may still delegate: if the boss finds real work while
+        // answering, it must be able to hand it over instead of asking the user
+        // to repeat the request.
+        if (deps.state.phase !== "plan" && deps.state.phase !== "review" && deps.state.phase !== "answer") {
           return { content: [{ type: "text", text: "Not in a boss phase: nothing to delegate." }], isError: true };
         }
         const worker = deps.resolveRole("worker", ctx);
@@ -132,6 +136,9 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
       required: [],
     } as never,
     async execute(_toolCallId: string, params: { reason?: string }, _signal: unknown, _onUpdate: unknown) {
+      if (!isBossPhase(deps.state)) {
+        return { content: [{ type: "text", text: "Not in a boss phase: there is nothing to close." }], isError: true };
+      }
       markAnswered(deps.state);
       deps.log(`boss answered without code (${params?.reason ?? "no reason"})`);
       return {
