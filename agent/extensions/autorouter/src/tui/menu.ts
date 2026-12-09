@@ -17,6 +17,7 @@ import {
   addRef,
   chainModels,
   cycleThinkingLevel,
+  cursorAfterMove,
   isChainSection,
   moveRef,
   removeRef,
@@ -302,11 +303,14 @@ export class ConfigMenu extends Container implements Focusable {
       const rows = this.rows().length;
       this.itemIndex = Math.min(rows - 1, Math.max(1, this.itemIndex + delta));
     } else if (section === "classifier") {
-      this.config.routing.classifier.models = moveRef(
-        this.config.routing.classifier.models,
-        this.itemIndex - 2,
-        delta,
-      );
+      const models = this.config.routing.classifier.models;
+      // `mode` and `+ add` sit above the models, so the cursor is only dragged when
+      // the move really happened — otherwise J/K on those rows would jump onto a model.
+      const next = cursorAfterMove(models, this.itemIndex - 2, delta, this.itemIndex, 2, this.rows().length);
+      if (next !== null) {
+        this.config.routing.classifier.models = moveRef(models, this.itemIndex - 2, delta);
+        this.itemIndex = next;
+      }
     }
     this.rebuild();
   }

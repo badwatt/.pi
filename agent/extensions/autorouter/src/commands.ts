@@ -15,7 +15,7 @@ import { describeState } from "./status.js";
 import { formatLedger, type Ledger } from "./ledger.js";
 import { formatAccuracy, accuracyHint, type Accuracy } from "./accuracy.js";
 import { createConfigMenu } from "./tui/menu.js";
-import { promoteRef, setChainModels } from "./tui/menu-model.js";
+import { pickableModels, promoteRef, setChainModels } from "./tui/menu-model.js";
 import { reviewerConflicts, sharedModels, unresolvedModels } from "./validate.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RegistryModel } from "./types.js";
 import type { AutoState } from "./phases.js";
@@ -110,10 +110,10 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
     const reg = deps.registry(ctx);
     const available: RegistryModel[] = (() => {
       try {
-        return [...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])].map((model) => ({
+        return pickableModels([...(reg?.getAvailable?.() ?? reg?.getAll?.() ?? [])].map((model) => ({
           ...model,
           thinkingLevels: piThinkingLevels(model),
-        }));
+        })));
       } catch {
         return [];
       }
@@ -138,9 +138,9 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
     const classifiers: ClassifierModel[] = await (async () => {
       try {
         if (typeof reg?.getAvailableOfType === "function") {
-          return [...(await reg.getAvailableOfType("classifier"))] as ClassifierModel[];
+          return pickableModels([...(await reg.getAvailableOfType("classifier"))] as ClassifierModel[]);
         }
-        return [...(reg?.getModelsOfType?.("classifier") ?? [])] as ClassifierModel[];
+        return pickableModels([...(reg?.getModelsOfType?.("classifier") ?? [])] as ClassifierModel[]);
       } catch {
         return [];
       }

@@ -10,6 +10,8 @@ import {
   cycleThinkingLevel,
   moveRef,
   promoteRef,
+  pickableModels,
+  cursorAfterMove,
   removeRef,
   sectionRows,
   sectionNote,
@@ -176,4 +178,36 @@ test("no other section gets a note", () => {
   for (const id of ["boss", "worker", "routing", "classifier", "ux", "save", "discard"] as const) {
     assert.equal(sectionNote(id, config), "", id);
   }
+});
+
+test("the router's own virtual model is never offered as a chain entry", () => {
+  const listed = [
+    { provider: "autorouter", id: "auto" },
+    { provider: "opencode-go", id: "minimax-m4" },
+    { provider: "ollama-cloud", id: "glm-5.4" },
+    { provider: "autorouter", id: "auto" },
+  ];
+  // Filtered by provider: the catalog exposes nothing else about the virtual model.
+  assert.deepEqual(pickableModels(listed), [
+    { provider: "opencode-go", id: "minimax-m4" },
+    { provider: "ollama-cloud", id: "glm-5.4" },
+  ]);
+  assert.equal(listed.length, 4, "the input is not mutated");
+  assert.deepEqual(pickableModels([]), []);
+});
+
+test("the cursor follows the entry it moved, and never lands on a header row", () => {
+  const refs = ["a", "b", "c"];
+  // Classifier layout: `mode`, `+ add`, then three models — a move from row 4 up
+  // leaves the cursor on row 3, still on the same entry.
+  assert.equal(cursorAfterMove(refs, 1, -1, 4, 2, 5), 3);
+  // Five rows (mode, add, three models), so the last row is 4, not 5.
+  assert.equal(cursorAfterMove(refs, 1, 1, 3, 2, 5), 4);
+  assert.equal(cursorAfterMove(refs, 1, 1, 4, 2, 5), 4);
+  // At the edge of the list nothing moves, so the cursor stays where it is.
+  assert.equal(cursorAfterMove(refs, 0, -1, 2, 2, 5), null);
+  assert.equal(cursorAfterMove(refs, 2, 1, 4, 2, 5), null);
+  // A cursor resting on `mode` or `+ add` is never dragged onto a model.
+  assert.equal(cursorAfterMove(refs, 0, 1, 0, 2, 5), 2);
+  assert.equal(cursorAfterMove(refs, 1, 1, 1, 2, 5), 2);
 });

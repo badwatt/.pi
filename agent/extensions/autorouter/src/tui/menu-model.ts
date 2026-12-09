@@ -169,10 +169,46 @@ export function promoteRef(refs: ModelRef[], provider: string, model: string): M
     .map((ref, index) => ({ ...ref, priority: index + 2 }))];
 }
 
+/**
+ * Where the cursor belongs after moving an entry, or null when nothing moved.
+ *
+ * `first` is the first row that holds a model: chain sections have `+ add` above
+ * them, the classifier has `mode` and `+ add`. Null means the move was a no-op, so a
+ * cursor resting on `mode` or `+ add` is never dragged onto a model.
+ */
+export const cursorAfterMove = (
+  refs: readonly unknown[],
+  index: number,
+  delta: -1 | 1,
+  cursor: number,
+  first: number,
+  rows: number,
+): number | null => {
+  const target = index + delta;
+  if (index < 0 || index >= refs.length || target < 0 || target >= refs.length) return null;
+  return Math.min(rows - 1, Math.max(first, cursor + delta));
+};
+
+/** Drop one chain entry, renumbering the rest so priority follows position. */
 export const removeRef = (refs: ModelRef[], index: number): ModelRef[] => {
   if (index < 0 || index >= refs.length) return refs;
   return refs.filter((_, i) => i !== index).map((r, i) => ({ ...r, priority: i + 1 }));
 };
+
+/** The router's own provider: its virtual model can never be a chain entry. */
+export const ROUTER_PROVIDER = "autorouter";
+
+/**
+ * Drop the router's own virtual model from a picker list.
+ *
+ * `autorouter/auto` is in pi's catalog because the router registers it, so it turned
+ * up in every picker — boss, worker, decision and reviewer. A chain entry pointing at
+ * it is broken: pi refuses to route a virtual model to another virtual model, and the
+ * router would be choosing itself. Filtered by provider, which is the only thing the
+ * catalog exposes about it.
+ */
+export const pickableModels = <T extends { provider: string }>(models: readonly T[]): T[] =>
+  models.filter((model) => model.provider !== ROUTER_PROVIDER);
 
 /** Reorder a chain; priority follows position, which is the only order the router reads. */
 export const moveRef = (refs: ModelRef[], index: number, delta: -1 | 1): ModelRef[] => {
