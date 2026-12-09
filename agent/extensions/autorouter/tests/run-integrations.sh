@@ -24,6 +24,7 @@ TESTS=(
   partial-handoff
   noop-escalation
   classifier-context
+  model-switch
   answer-verdict
 )
 

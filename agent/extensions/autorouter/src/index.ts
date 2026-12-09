@@ -41,7 +41,7 @@ import { buildEffortContext, effortWhenUnavailable, mapEffort, resolveClassifier
 import { buildConversation, dropCurrentPrompt, type Turn } from "./conversation.js";
 import { clip } from "./truncate.js";
 import { askDecision, decisionAvailable, type DecisionCooldowns } from "./decision.js";
-import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
+import { loadConfig, readPiDefaults, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
 import {
   awaitUser,
   createState,
@@ -70,7 +70,7 @@ import { lastAssistantAborted, lastAssistantError, lastAssistantText } from "./t
 import { statusLabel } from "./status.js";
 import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type Ledger, type LedgerRole } from "./ledger.js";
 import { rehydrate, roleForPhase, sameRouteState, toRouteState } from "./router.js";
-import { expandPiDefault, type PiDefaults } from "./pi-default.js";
+import { expandPiDefault, isPiDefault, type PiDefaults } from "./pi-default.js";
 import { effectiveThinkingLevel } from "./effort.js";
 import { piThinkingLevels } from "./effort-pi.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RoleModel } from "./types.js";
@@ -107,6 +107,14 @@ interface Runtime {
   log: boolean;
   /** pi's configured default model, for the `pi/defaultModel` chain alias. */
   piDefaults: PiDefaults | null;
+  /**
+   * True while the router itself is switching the model. `/model`, model cycling
+   * and `pi.setModel()` all fire `model_select`, so without this the router's own
+   * switches would be recorded as the user's choice.
+   */
+  ownModelChange: boolean;
+  /** The alias-dropped warning is worth saying once, not on every request. */
+  aliasMissing: boolean;
   /** What the worker did this task, for the review decision. */
   activity: WorkerActivity;
   /**
@@ -156,6 +164,8 @@ export default function autorouter(pi: ExtensionAPI): void {
     statusBar: true,
     log: false,
     piDefaults: null,
+    ownModelChange: false,
+    aliasMissing: false,
     activity: emptyActivity(),
     treeBaseline: null,
     reviewedTree: null,
@@ -258,7 +268,13 @@ export default function autorouter(pi: ExtensionAPI): void {
     const own = rt.state.userModel;
     if (!own) return;
     const model = registry(ctx)?.find?.(own.provider, own.modelId);
-    if (model) await pi.setModel(model as never);
+    if (!model) return;
+    rt.ownModelChange = true;
+    try {
+      await pi.setModel(model as never);
+    } finally {
+      rt.ownModelChange = false;
+    }
   }
 
   /**
@@ -351,6 +367,15 @@ export default function autorouter(pi: ExtensionAPI): void {
     // then follows pi's current default without a router edit.
     const models = rt.config[role]?.models;
     if (!models?.length) return null;
+    // An unresolvable alias is dropped so the chain continues with its other
+    // entries — but dropping the only entry leaves the role with no model at all,
+    // and that used to happen without a word.
+    if (!rt.piDefaults && !rt.aliasMissing && models.some(isPiDefault)) {
+      rt.aliasMissing = true;
+      const note = "autorouter: pi/defaultModel cannot be resolved — settings.json has no defaultProvider/defaultModel, so the alias is dropped from the chain";
+      log(note);
+      ctx?.ui?.notify?.(note, "warning");
+    }
     const chain = expandPiDefault(models, rt.piDefaults);
     const deps = {
       find: (provider: string, modelId: string) => reg?.find?.(provider, modelId),
@@ -573,14 +598,22 @@ export default function autorouter(pi: ExtensionAPI): void {
    * physical model is switched the old way.
    */
   async function applyRole(role: RoleModel | null, ctx: any, tools: string[]): Promise<boolean> {
-    if (!virtualModel(ctx)) return switchRole(role, ctx, tools);
-    if (role && !registry(ctx)?.find?.(role.provider, role.modelId)) {
-      log(`model not found: ${role.provider}/${role.modelId}`);
-      return false;
+    // Every model change the router makes itself must not be mistaken for the
+    // user's choice, or the model to restore at the end of a task becomes the
+    // role that happened to run last.
+    rt.ownModelChange = true;
+    try {
+      if (!virtualModel(ctx)) return await switchRole(role, ctx, tools);
+      if (role && !registry(ctx)?.find?.(role.provider, role.modelId)) {
+        log(`model not found: ${role.provider}/${role.modelId}`);
+        return false;
+      }
+      if (!(await ensureVirtual(ctx))) return false;
+      applyTools(tools);
+      return true;
+    } finally {
+      rt.ownModelChange = false;
     }
-    if (!(await ensureVirtual(ctx))) return false;
-    applyTools(tools);
-    return true;
   }
 
   // ── Session lifecycle ─────────────────────────────────────────
@@ -611,6 +644,27 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.overflowPending = false;
     captureBaselineTools();
     updateStatus(ctx);
+  }));
+
+  // ── The user's own model ──────────────────────────────────────
+  //
+  // `state.userModel` is the model a task hands back at the end. It used to be
+  // captured once at `session_start`, so changing the model with `/model` or
+  // `Ctrl+P` was silently reverted by the next task: the router restored the
+  // model the session started on, not the one the user had just picked.
+  pi.on("model_select", guarded("model_select", (event: any) => {
+    if (rt.ownModelChange) return;
+    if (rt.state.phase !== "idle") return;
+    const selected = event?.model;
+    const provider = selected?.provider;
+    const id = selected?.id ?? selected?.modelId;
+    if (typeof provider !== "string" || typeof id !== "string") return;
+    // The router's own virtual model is a routing device, not a model to restore.
+    if (provider === VIRTUAL_PROVIDER && id === VIRTUAL_ID) return;
+    const current = rt.state.userModel;
+    if (current?.provider === provider && current.modelId === id) return;
+    rt.state.userModel = { provider, modelId: id };
+    log(`user model → ${provider}/${id}`);
   }));
 
   // ── Per-turn routing ──────────────────────────────────────────
@@ -664,6 +718,12 @@ export default function autorouter(pi: ExtensionAPI): void {
     // Park the user's own model before this task switches it, so a restart
     // mid-task does not hand the worker the "user model" identity.
     if (rt.state.userModel) await saveUserModel(rt.state.userModel);
+
+    // Re-read pi's default model once per task. It was read only at
+    // `session_start`, so changing the default in pi kept the `pi/defaultModel`
+    // alias pointing at the old model until a reload — which is not "the model
+    // pi is configured to use".
+    rt.piDefaults = await readPiDefaults();
 
     // A new task: remember what was asked for (the review prompt needs it) and
     // start the activity ledger from scratch.
