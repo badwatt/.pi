@@ -12,7 +12,7 @@ npm i -g @earendil-works/pi-coding-agent
 
 | Extension | Description | Commands |
 |-----------|-------------|----------|
-| [custom-footer](agent/extensions/custom-footer/) | TUI footer: model, token stats, context %, elapsed, CWD, git branch, TPS, query time | — |
+| [status-bars](agent/extensions/status-bars/) | Two compact TUI bars: a **top bar** with the `🧠` memory mark on the left and the usage gauges (`ollama-usage`, usage-bars) against the right edge, and a **bottom bar** with the model/router slot, the `ctx` gauge, the directory, the branch and tok/s. Was `custom-footer` | — |
 | [notifications](agent/extensions/notifications/) | Desktop notifications via OSC 777 when agent finishes. Shows response snippet as body. | `/notifications [on\|off\|status]` |
 | [pierre-diffs](agent/extensions/pierre-diffs/) | `edit`/`write` diffs in [@pierre/diffs](https://diffs.com) style: auto/split/unified, bars/classic/none indicators, tinted lines, word-level emphasis, hunk separators | `/diffs` |
 | [autorouter](agent/extensions/autorouter/) | Boss/worker router: a decision model picks the role, the boss plans and reviews, the worker implements; an optional cheaper `reviewer` chain, an explicit unverified-work handoff, per-model effort levels, dollar cost against a savings baseline, proportional failover cooldowns, scoped diffs, and an hjkl-driven config menu | `/autorouter`, `Ctrl+Shift+R` |

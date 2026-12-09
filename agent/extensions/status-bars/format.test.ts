@@ -14,11 +14,15 @@ import {
   formatElapsed,
   outputTokens,
   otherStatuses,
+  memoryMark,
+  usageStatuses,
+  barGap,
   parseRouterStatus,
   renderModel,
   renderModelSlot,
   renderRouterStatus,
   renderTokenStats,
+  renderTopBar,
   BRANCH_MARK,
   renderBranch,
   contextBar,
@@ -193,20 +197,51 @@ test("otherStatuses keeps the other extensions and drops the one in the model sl
   assert.deepEqual(otherStatuses([["autorouter", "x"]], "autorouter"), []);
 });
 
-test("the agentmemory status is its emoji, and the colour is the state", () => {
+test("the memory mark is its emoji, and the colour is the state", () => {
   // The plugin publishes these two strings; the word said twice what a colour
   // says once, and took more room than every other status together.
-  assert.deepEqual(otherStatuses([["agentmemory", "🧠 agentmemory"]], "autorouter"), [
-    { text: "🧠", color: "accent" },
+  assert.equal(memoryMark(theme, "🧠 agentmemory"), "[accent:🧠]");
+  assert.equal(memoryMark(theme, "🧠 agentmemory off"), "[dim:🧠]");
+  // A marker-only value is left alone, and nothing published draws nothing.
+  assert.equal(memoryMark(theme, "🧠"), "[accent:🧠]");
+  assert.equal(memoryMark(theme, undefined), "");
+  assert.equal(memoryMark(theme, "   "), "");
+});
+
+test("the top bar takes only the usage statuses, in a fixed order", () => {
+  const entries: [string, string][] = [
+    ["@hk_net/pi-usage-bars", "5h ▕████░░░░░░▏ 42%"],
+    ["autorouter", "[🦾 work · flash]"],
+    ["agentmemory", "🧠 agentmemory"],
+    ["ollama-usage", "5h ▕███████░░░▏ 72%"],
+    ["empty", "  "],
+  ];
+  // Ollama first: it is the provider the user watches most, and a stable order
+  // stops the right half from jumping as the statuses change shape.
+  assert.deepEqual(usageStatuses(entries), [
+    "5h ▕███████░░░▏ 72%",
+    "5h ▕████░░░░░░▏ 42%",
   ]);
-  assert.deepEqual(otherStatuses([["agentmemory", "🧠 agentmemory off"]], "autorouter"), [
-    { text: "🧠", color: "dim" },
-  ]);
-  // A marker-only value is left alone, and another status is never reduced.
-  assert.deepEqual(otherStatuses([["agentmemory", "🧠"]], "autorouter"), [{ text: "🧠", color: "accent" }]);
-  assert.deepEqual(otherStatuses([["mcp", "🧠 agentmemory"]], "autorouter"), [
-    { text: "🧠 agentmemory", color: "dim" },
-  ]);
+  assert.deepEqual(usageStatuses([], ), []);
+  assert.deepEqual(usageStatuses([["mcp", "2 servers"]]), []);
+});
+
+test("the top bar puts memory left and usages against the right edge", () => {
+  const bar = renderTopBar(theme, { memory: "🧠 agentmemory", usages: ["5h ▕███░░░░░░░▏ 42%"] }, 60);
+  // The mark starts the line; the usages keep their own colour and end it.
+  assert.match(bar, /^\[accent:🧠\] {3,}5h ▕/);
+  assert.ok(bar.endsWith("42%"), "the gauge must sit at the right edge");
+});
+
+test("the top bar degrades to right-aligning the usages, and never to a broken gap", () => {
+  // No memory plugin: the right half still sits against the edge.
+  const alone = renderTopBar(theme, { usages: ["5h ▕█░░▏ 42%"] }, 40);
+  assert.match(alone, /^ {2,}5h ▕/);
+  assert.ok(alone.endsWith("42%"));
+  // Narrower than its content: one space between the halves, never a negative pad.
+  const tight = renderTopBar(theme, { memory: "🧠", usages: ["x".repeat(80)] }, 20);
+  assert.equal(tight, `[accent:🧠] ${"x".repeat(80)}`);
+  assert.equal(barGap(40, 60, 80), 1);
 });
 
 test("the answer phase is recognised and shown, not left as a stray label", () => {

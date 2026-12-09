@@ -196,20 +196,27 @@ export interface StatusSegment {
   color: "dim" | "accent";
 }
 
-const AGENTMEMORY_KEY = "agentmemory";
+/**
+ * The memory indicator for the top bar's left side: the emoji from the plugin's
+ * `🧠 agentmemory` / `🧠 agentmemory off`, coloured by state.
+ *
+ * The word said in eight characters what the colour says in one, and it took more
+ * room than every other status put together. Empty when the plugin publishes
+ * nothing, so the bar simply starts with the usages.
+ */
+export const memoryMark = (theme: Theme, value: string | undefined): string => {
+  const text = value?.trim();
+  if (!text) return "";
+  const marker = text.split(/\s+/)[0] ?? "";
+  if (!marker) return "";
+  return theme.fg(/\boff\b/i.test(text) ? "dim" : "accent", marker);
+};
 
 export const otherStatuses = (entries: Iterable<[string, string]>, skip: string): StatusSegment[] => {
   const out: StatusSegment[] = [];
   for (const [key, value] of entries) {
     if (key === skip) continue;
     if (!value?.trim()) continue;
-    if (key === AGENTMEMORY_KEY) {
-      // The marker is everything before the first space: `🧠` for both states.
-      const marker = value.trim().split(/\s+/)[0] ?? "";
-      if (!marker) continue;
-      out.push({ text: marker, color: /\boff\b/i.test(value) ? "dim" : "accent" });
-      continue;
-    }
     out.push({ text: value, color: "dim" });
   }
   return out;
@@ -225,5 +232,55 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
  * space reads narrower than the one after `ctx`. The input/output counts that used
  * to sit here are gone on request; the gauge answers "how full is it" on its own.
  */
+/**
+ * Statuses that belong to the top bar, right side: the usage indicators other
+ * extensions publish. Everything else stays in the bottom bar.
+ */
+export const USAGE_STATUS_KEYS = ["ollama-usage", "@hk_net/pi-usage-bars"] as const;
+
+/** The memory indicator, reduced to its emoji, on the top bar's left side. */
+export const MEMORY_STATUS_KEY = "agentmemory";
+
+/**
+ * Spaces between the left and right halves of a bar.
+ *
+ * Never negative: a bar that cannot fit both halves keeps one space, and the
+ * caller's truncation decides what to drop. Returns the gap so the caller can
+ * pad, which is what makes the right half sit against the edge.
+ */
+export const barGap = (leftWidth: number, rightWidth: number, width: number): number =>
+  Math.max(1, width - leftWidth - rightWidth);
+
+/** Usage strings published by other extensions, in a stable order. */
+export const usageStatuses = (
+  entries: Iterable<[string, string]>,
+  keys: readonly string[] = USAGE_STATUS_KEYS,
+): string[] => {
+  const byKey = new Map<string, string>();
+  for (const [key, value] of entries) {
+    if (!value?.trim()) continue;
+    byKey.set(key, value.trim());
+  }
+  return keys.map((key) => byKey.get(key)).filter((value): value is string => value !== undefined);
+};
+
+/**
+ * The top bar: the memory mark on the left, the usage gauges against the right edge.
+ *
+ * Widths are measured on the plain text this function builds before colouring,
+ * because `theme.fg` adds escapes that occupy no columns. The gap is never
+ * negative, so a narrow terminal keeps both halves adjacent instead of wrapping.
+ */
+export const renderTopBar = (
+  theme: Theme,
+  parts: { memory?: string; usages: string[] },
+  width: number,
+): string => {
+  const memory = memoryMark(theme, parts.memory);
+  const usages = parts.usages.join(theme.fg("dim", "  "));
+  const leftWidth = parts.memory ? (parts.memory.trim().split(/\s+/)[0] ?? "").length : 0;
+  return memory + " ".repeat(barGap(leftWidth, usages.length, width)) + usages;
+};
+
 export const renderTokenStats = (theme: Theme, percent: number): string =>
   theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)}  ${percent.toFixed(0)}%`);
