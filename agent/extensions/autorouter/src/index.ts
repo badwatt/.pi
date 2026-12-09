@@ -176,6 +176,15 @@ interface Runtime {
    * pi makes the request only when nothing else already did.
    */
   failoverContinue: string | null;
+  /**
+   * A non-interactive run (`pi -p`, JSON mode).
+   *
+   * One-shot calls are scripts, not conversations: they must use the model pi was
+   * asked for — the configured default, or the one on the command line — and never
+   * be classified, routed, reviewed or moved onto a chain. `hasUI` is false exactly
+   * in those modes, and it is the only signal available at `session_start`.
+   */
+  passive: boolean;
 }
 
 export default function autorouter(pi: ExtensionAPI): void {
@@ -206,6 +215,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     overflowPending: false,
     deadEnd: null,
     failoverContinue: null,
+    passive: false,
   };
 
   const log = (message: string): void => {
@@ -509,6 +519,34 @@ export default function autorouter(pi: ExtensionAPI): void {
       : null;
   };
 
+  /** Put the session back on pi's default model, out of the router's hands. */
+  async function leaveVirtualModel(ctx: any): Promise<void> {
+    const provider = ctx?.model?.provider;
+    const id = ctx?.model?.id ?? ctx?.model?.modelId;
+    if (provider !== VIRTUAL_PROVIDER || id !== VIRTUAL_ID) return;
+    const defaults = rt.piDefaults ?? (await readPiDefaults());
+    if (!defaults?.provider || !defaults.model) {
+      log("non-interactive run on the virtual model, and pi has no default to fall back to");
+      return;
+    }
+    const model = registry(ctx)?.find?.(defaults.provider, defaults.model);
+    if (!model) {
+      log(`non-interactive run: default ${defaults.provider}/${defaults.model} is not in the catalog`);
+      return;
+    }
+    rt.ownModelChange = true;
+    try {
+      const ok = await pi.setModel(model as never);
+      log(
+        ok
+          ? `non-interactive run — left the virtual model for pi's default ${defaults.provider}/${defaults.model}`
+          : "non-interactive run: pi refused the default model",
+      );
+    } finally {
+      rt.ownModelChange = false;
+    }
+  }
+
   /** Put the session on the virtual model, so route() is consulted at all. */
   async function ensureVirtual(ctx: any): Promise<boolean> {
     const model = virtualModel(ctx);
@@ -572,6 +610,15 @@ export default function autorouter(pi: ExtensionAPI): void {
    */
   async function routeRequest(request: any, ctx: any): Promise<any> {
     const reason = request?.reason;
+
+    // A non-interactive run must answer with the model pi chose, never with one of
+    // the chains. `session_start` already moved the session off the virtual model, so
+    // this is the belt for a resumed session where that switch could not happen — the
+    // request keeps the model it was going to use.
+    if (rt.passive) {
+      const sticky = request?.failed?.model ?? request?.previous?.model;
+      if (sticky) return { model: sticky, thinkingLevel: request?.thinkingLevel };
+    }
 
     if (reason === "direct") {
       const worker = resolveRole("worker", ctx) ?? registryRole(request?.previous?.model);
@@ -693,6 +740,14 @@ export default function autorouter(pi: ExtensionAPI): void {
     rt.cooldowns = new Map();
     rt.discarded = new Set();
     rt.decisionCooldowns = new Map();
+    // `pi -p` and JSON mode are scripts, not conversations: they keep whatever model
+    // pi was asked for — the default — and the router stays out of the way. A session
+    // that was resumed still holding the virtual model is put back on the default,
+    // because otherwise route() would answer the one-shot call.
+    rt.passive = !ctx.hasUI;
+    if (rt.passive) {
+      await leaveVirtualModel(ctx);
+    }
     // A restart mid-task leaves the worker as `ctx.model`; prefer the model
     // parked before the task started, and always consume the file.
     const saved = await takeUserModel();
@@ -733,7 +788,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // ── Per-turn routing ──────────────────────────────────────────
 
   pi.on("before_agent_start", guarded("before_agent_start", async (event, ctx) => {
-    if (!rt.config.enabled) return;
+    if (!rt.config.enabled || rt.passive) return;
 
     // A follow-up run (review or failover retry) keeps the phase it was queued
     // for: re-classifying here would fight the loop the router just built.
@@ -910,14 +965,14 @@ export default function autorouter(pi: ExtensionAPI): void {
   // this appends exactly once each time.
 
   pi.on("context_with_system", guarded("context_with_system", (event: any) => {
-    if (!rt.config.enabled || rt.state.phase === "idle") return;
+    if (!rt.config.enabled || rt.passive || rt.state.phase === "idle") return;
     if (!Array.isArray(event?.messages)) return;
     const messages = withSystemInstruction(event.messages, phaseInstruction(rt.state));
     return messages === undefined ? undefined : { messages };
   }));
 
   pi.on("before_provider_request", guarded("before_provider_request", (event: any, ctx: any) => {
-    if (!rt.config.enabled || rt.state.phase === "idle") return;
+    if (!rt.config.enabled || rt.passive || rt.state.phase === "idle") return;
     const payload = event?.payload;
     if (!payload) return;
 
@@ -942,7 +997,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // (`nextToRecover`): without that probe, the bench could only ever expire on
   // its own clock, and a transient 429 would cost the model for up to six hours.
   pi.on("after_provider_response", guarded("after_provider_response", (event: any) => {
-    if (!rt.config.enabled || rt.state.phase === "idle") return;
+    if (!rt.config.enabled || rt.passive || rt.state.phase === "idle") return;
     const status = Number(event?.status);
     if (!(status >= 200 && status < 300)) return;
     const model = rt.routed;
@@ -961,7 +1016,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // ── Read-only gate ───────────────────────────────────────────
 
   pi.on("tool_call", guarded("tool_call", async (event: any) => {
-    if (!rt.config.enabled) return;
+    if (!rt.config.enabled || rt.passive) return;
     if (!isReadOnlyPhase(rt.state)) return;
     if (!BOSS_BLOCKED.has(event?.toolName)) return;
     return {
@@ -973,7 +1028,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   }));
 
   pi.on("tool_result", guarded("tool_result", async (event: any) => {
-    if (!rt.config.enabled || rt.state.phase !== "work") return;
+    if (!rt.config.enabled || rt.passive || rt.state.phase !== "work") return;
     const text = Array.isArray(event?.content)
       ? event.content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("\n")
       : typeof event?.content === "string"
@@ -1018,7 +1073,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // it, and a worker's `[DONE:n]` markers are read from it. Thinking blocks
   // count: a reasoning model puts the markers there, not in the visible text.
   pi.on("message_end", guarded("message_end", (event: any, ctx: any) => {
-    if (!rt.config.enabled) return;
+    if (!rt.config.enabled || rt.passive) return;
     const message = event?.message;
     if (message?.role !== "assistant") return;
     recordUsage(rt.ledger, currentRole(), message.usage);
@@ -1049,7 +1104,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // ── End of run: review on failure, restore when done ─────────
 
   pi.on("agent_end", guarded("agent_end", async (event: any, ctx) => {
-    if (!rt.config.enabled) return;
+    if (!rt.config.enabled || rt.passive) return;
 
     // Fresh run: unless it ends on an overflow, there is nothing to report.
     rt.overflowPending = false;
@@ -1436,7 +1491,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // continuation a failover wanted is already in flight, so the boundary must not
   // ask for a second one. Runs we request from the boundary clear it there.
   pi.on("agent_start", guarded("agent_start", async () => {
-    if (!rt.config.enabled) return;
+    if (!rt.config.enabled || rt.passive) return;
     rt.failoverContinue = null;
   }));
 
@@ -1462,7 +1517,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   // survived recovery worth telling the user about. A dead end waits for the same
   // moment, for the same reason: every attempt before it would repeat the notice.
   pi.on("agent_settled", guarded("agent_settled", async (_event: any, ctx: any) => {
-    if (!rt.config.enabled) return;
+    if (!rt.config.enabled || rt.passive) return;
     if (rt.deadEnd) {
       const dead = rt.deadEnd;
       rt.deadEnd = null;
