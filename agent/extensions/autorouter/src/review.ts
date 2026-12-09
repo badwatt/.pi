@@ -18,6 +18,7 @@
  */
 
 import type { ClassifierResultLike } from "./types.js";
+import { clip } from "./truncate.js";
 
 export const REVIEW_QUESTION = "review";
 
@@ -69,9 +70,9 @@ export function buildReviewContext(
   const rendered = renderPlanSteps(steps);
   return {
     state: {
-      task: task.slice(0, 8_000),
-      plan: plan.slice(0, 8_000),
-      changes: changes.slice(0, 12_000),
+      task: clip(task, 8_000),
+      plan: clip(plan, 8_000),
+      changes: clip(changes, 12_000),
       ...(rendered ? { steps: rendered } : {}),
     },
     questions: {

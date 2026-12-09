@@ -62,7 +62,11 @@ Rules:
 - Behaviour worth checking gets tests beside the extension, in
   `agent/extensions/<name>/tests/`.
 - Unit tests are plain Node — no test framework dependency:
-  `cd agent/extensions/<name> && node --test tests/*.test.ts`.
+  `cd agent/extensions/<name> && node --test tests/*.test.ts`. Modules import their siblings as
+  `./x.js` because pi's bundler resolves those to the `.ts` sources, and node's type stripping
+  does not. An extension that needs a test to import such a module ships `tests/ts-resolve.mjs`
+  (a resolve hook for exactly that remap) and runs
+  `node --import ./tests/ts-resolve.mjs --test tests/*.test.ts` instead — autorouter does.
 - Anything that exercises real routing runs against a **loopback fake provider**:
   `tests/*.integration.py` starts a local server that speaks the provider protocol and drives Pi
   against it. Never a real API, never a real key.

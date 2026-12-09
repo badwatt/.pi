@@ -49,6 +49,12 @@ export interface AutoConfig {
   enabled: boolean;
   boss: { models: ModelRef[] };
   worker: { models: ModelRef[] };
+  /**
+   * Optional chain for the three review turns (failure, changes, ask_boss).
+   * Absent means the boss reviews, which is the original behaviour. It is never
+   * defaulted: a config without the key must stay without the key.
+   */
+  reviewer?: { models: ModelRef[] };
   routing: {
     classifier: ClassifierConfig;
     /** Below this the verdict is treated as uncertain, and plans. */

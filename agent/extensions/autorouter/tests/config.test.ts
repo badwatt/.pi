@@ -36,3 +36,34 @@ test("legacy chain entries without thinkingLevel remain valid and inherit", asyn
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a config without a reviewer keeps no reviewer key", async () => {
+  const root = await mkdtemp(join(tmpdir(), "autorouter-config-"));
+  try {
+    await mkdir(join(root, ".pi"), { recursive: true });
+    await writeFile(join(root, ".pi", "autorouter.json"), JSON.stringify({
+      boss: { models: [{ provider: "fake", model: "b", priority: 1 }] },
+      worker: { models: [{ provider: "fake", model: "w", priority: 1 }] },
+    }));
+    const { config } = await loadConfig(root);
+    // Absent, not defaulted: pickReviewer reads presence to decide whether the
+    // user asked for a separate reviewer at all.
+    assert.equal("reviewer" in config, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a configured reviewer chain is read as written", async () => {
+  const root = await mkdtemp(join(tmpdir(), "autorouter-config-"));
+  try {
+    await mkdir(join(root, ".pi"), { recursive: true });
+    await writeFile(join(root, ".pi", "autorouter.json"), JSON.stringify({
+      reviewer: { models: [{ provider: "fake", model: "cheap", priority: 1 }] },
+    }));
+    const { config } = await loadConfig(root);
+    assert.deepEqual(config.reviewer?.models.map((m) => m.model), ["cheap"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

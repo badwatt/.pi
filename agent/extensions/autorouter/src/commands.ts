@@ -50,6 +50,7 @@ function reportChecks(ctx: any, config: AutoConfig, reg: ModelRegistryLike | und
   const missing = [
     ...unresolvedModels(config.boss?.models, reg?.find),
     ...unresolvedModels(config.worker?.models, reg?.find),
+    ...unresolvedModels(config.reviewer?.models, reg?.find),
   ];
   if (missing.length > 0) {
     ctx.ui.notify(`autorouter: ⚠ not in this session's catalog: ${[...new Set(missing)].sort().join(", ")}`, "warning");
@@ -174,9 +175,14 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
       if (arg === "status") {
         const boss = deps.config.boss.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
         const worker = deps.config.worker.models.map((m) => `${m.provider}/${m.model}`).join(", ") || "(none)";
+        const reviewer = deps.config.reviewer?.models?.length
+          ? deps.config.reviewer.models.map((m) => `${m.provider}/${m.model}`).join(", ")
+          : null;
         const shared = sharedModels(deps.config);
         ctx.ui.notify(
-          `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}\n${describeState(deps.state)}\n${formatLedger(deps.ledger, deps.baselinePricing(ctx))}` +
+          `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}` +
+            (reviewer ? ` · reviewer: ${reviewer}` : "") +
+            `\n${describeState(deps.state)}\n${formatLedger(deps.ledger, deps.baselinePricing(ctx))}` +
             (shared.length > 0
               ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
               : ""),

@@ -9,6 +9,7 @@
 import type { AutoState } from "./phases.js";
 import { isBossPhase } from "./phases.js";
 import { renderPlanSteps } from "./review.js";
+import { clip } from "./truncate.js";
 
 export const HANDOFF_TOOL = "delegate_to_worker";
 export const ANSWER_TOOL = "answer_here";
@@ -65,7 +66,7 @@ const REVIEW_RULES = (state: AutoState): string => `## Role: BOSS (review)
 The worker just stopped on an error:
 
 \`\`\`
-${(state.lastError ?? "unknown error").slice(0, 1200)}
+${clip(state.lastError ?? "unknown error", 1200)}
 \`\`\`
 
 Diagnose it and then call **exactly one** tool: \`${HANDOFF_TOOL}\` with a corrected task (include
@@ -86,13 +87,13 @@ The worker finished without an error, but the changes need a second opinion befo
 accepted. The user asked for:
 
 \`\`\`
-${(state.task ?? "(not recorded)").slice(0, 2000)}
+${clip(state.task ?? "(not recorded)", 2000)}
 \`\`\`
 
 What the worker changed:
 
 \`\`\`
-${(state.changeSummary ?? "(no summary was collected)").slice(0, 8000)}
+${clip(state.changeSummary ?? "(no summary was collected)", 8000)}
 \`\`\`
 ${planAndProgress(state)}
 Judge the work against the request. Then call **exactly one** tool: \`${HANDOFF_TOOL}\` with a
@@ -123,7 +124,7 @@ const QUESTION_RULES = (state: AutoState): string => `## Role: BOSS (answer the 
 The worker stopped mid-task to ask you something it should not decide alone:
 
 \`\`\`
-${(state.bossQuestion ?? "(no question recorded)").slice(0, 4_000)}
+${clip(state.bossQuestion ?? "(no question recorded)", 4_000)}
 \`\`\`
 
 Decide, then call **exactly one** tool: \`${HANDOFF_TOOL}\` with the answer written into the

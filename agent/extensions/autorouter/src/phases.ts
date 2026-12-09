@@ -64,6 +64,12 @@ export interface AutoState {
   /** The worker's question handed to a `question` boss turn, when one was taken. */
   bossQuestion: string | null;
   /**
+   * A reviewer chain is configured but gave nothing usable, so the review was
+   * skipped. The boss is never substituted and no verdict is invented: the user
+   * is told the changes went unreviewed instead of being told they passed.
+   */
+  reviewSkipped: boolean;
+  /**
    * The numbered steps of the plan (or the delegated task). Empty for a task
    * with no numbering — then there is nothing to track and nobody was told to
    * mark anything.
@@ -95,6 +101,7 @@ export const createState = (
   answered: false,
   askedUser: false,
   reviewReason: null,
+  reviewSkipped: false,
   changeSummary: null,
   bossQuestion: null,
   steps: [],
@@ -339,6 +346,7 @@ export const finish = (s: AutoState): void => {
   s.failedInWork = false;
   s.lastError = null;
   s.reviewReason = null;
+  s.reviewSkipped = false;
   s.changeSummary = null;
   s.bossQuestion = null;
 };

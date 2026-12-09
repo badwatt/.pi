@@ -35,6 +35,7 @@ import { collectChanges, snapshotTree, type TreeSnapshot } from "./git.js";
 import { registerTools } from "./tools.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
+import { pickReviewer } from "./reviewer.js";
 import { buildEffortContext, effortWhenUnavailable, mapEffort, resolveClassifiers } from "./classifier.js";
 import { askDecision, decisionAvailable, type DecisionCooldowns } from "./decision.js";
 import { loadConfig, saveUserModel, takeUserModel, clearUserModel, type LoadedConfig } from "./config.js";
@@ -309,11 +310,13 @@ export default function autorouter(pi: ExtensionAPI): void {
   }
 
   /** Resolve a role against its chain, honouring cooldowns. */
-  function resolveRole(role: "boss" | "worker", ctx: any, skip?: string): RoleModel | null {
+  function resolveRole(role: "boss" | "worker" | "reviewer", ctx: any, skip?: string): RoleModel | null {
     const reg = registry(ctx);
     // The `pi/defaultModel` alias is expanded HERE, not at save time: the chain
     // then follows pi's current default without a router edit.
-    const chain = expandPiDefault(rt.config[role].models, rt.piDefaults);
+    const models = rt.config[role]?.models;
+    if (!models?.length) return null;
+    const chain = expandPiDefault(models, rt.piDefaults);
     const deps = {
       find: (provider: string, modelId: string) => reg?.find?.(provider, modelId),
       cooldowns: rt.cooldowns,
@@ -330,6 +333,21 @@ export default function autorouter(pi: ExtensionAPI): void {
       log(`${role}: every model is benched — probing ${probe.provider}/${probe.modelId} early`);
     }
     return probe;
+  }
+
+  /**
+   * The model for a review turn: the `reviewer` chain when configured, the boss
+   * otherwise. `model: null` with `configured: true` means a reviewer was asked
+   * for and nothing in it can answer — the caller must skip the review rather
+   * than review on the boss or invent a verdict.
+   */
+  function resolveReviewer(ctx: any, skip?: string) {
+    const choice = pickReviewer(rt.config, (role, roleSkip) => resolveRole(role, ctx, roleSkip), skip);
+    if (choice.configured && !choice.model) {
+      log("reviewer unavailable — review not run");
+      rt.state.reviewSkipped = true;
+    }
+    return choice;
   }
 
   function nextRole(role: "boss" | "worker", failed: string, ctx: any): RoleModel | null {
@@ -806,6 +824,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     updateStatus,
     resolveRole,
     switchRole: applyRole,
+    resolveReviewer,
     bossToolSet,
     workerToolSet,
   });
@@ -889,8 +908,16 @@ export default function autorouter(pi: ExtensionAPI): void {
     }
 
     if (rt.state.phase === "work" && needsReview(rt.state)) {
-      const boss = resolveRole("boss", ctx, rt.state.boss ? modelKey(rt.state.boss.provider, rt.state.boss.modelId) : undefined)
-        ?? resolveRole("boss", ctx);
+      const skip = rt.state.boss ? modelKey(rt.state.boss.provider, rt.state.boss.modelId) : undefined;
+      const choice = resolveReviewer(ctx, skip);
+      const boss = choice.model ?? (choice.configured ? null : resolveRole("boss", ctx));
+      if (!boss && choice.configured) {
+        // A configured reviewer that cannot answer: say so and leave the task
+        // unresolved rather than review on the model the user excluded.
+        if (rt.config.ux.toast) ctx.ui.notify("autorouter: reviewer unavailable, changes not reviewed", "warning");
+        await finishTask(ctx);
+        return;
+      }
       if (boss && (await applyRole(boss, ctx, bossToolSet()))) {
         const error = rt.state.lastError ?? "tool error";
         if (startReview(rt.state, boss)) {
@@ -1105,7 +1132,15 @@ export default function autorouter(pi: ExtensionAPI): void {
           }
         }
         if (wanted) {
-          const boss = resolveRole("boss", ctx);
+          const choice = resolveReviewer(ctx);
+          const boss = choice.model;
+          if (!boss && choice.configured) {
+            // Configured reviewer, nothing usable in it: the changes go
+            // unreviewed and the user is told, instead of a silent approval.
+            if (rt.config.ux.toast) ctx.ui.notify("autorouter: reviewer unavailable, changes not reviewed", "warning");
+            await finishTask(ctx);
+            return;
+          }
           if (boss && (await applyRole(boss, ctx, bossToolSet())) && startChangeReview(rt.state, boss, changeSummary)) {
             // Remember WHICH tree was reviewed, so an unchanged diff is never
             // sent to the boss a second time.

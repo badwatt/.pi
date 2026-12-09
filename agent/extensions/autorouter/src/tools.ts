@@ -29,6 +29,11 @@ export interface ToolDeps {
   log(message: string): void;
   updateStatus(ctx: any): void;
   resolveRole(role: "boss" | "worker", ctx: any, skip?: string): RoleModel | null;
+  /**
+   * The model for a review turn. `configured: true` with `model: null` means a
+   * `reviewer` chain was configured but nothing in it can answer.
+   */
+  resolveReviewer(ctx: any, skip?: string): { model: RoleModel | null; configured: boolean };
   switchRole(role: RoleModel | null, ctx: any, tools: string[]): Promise<boolean>;
   bossToolSet(): string[];
   workerToolSet(): string[];
@@ -196,8 +201,18 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
             ],
           };
         }
-        const boss = deps.resolveRole("boss", ctx);
+        const choice = deps.resolveReviewer(ctx);
+        const boss = choice.model;
         if (!boss) {
+          if (choice.configured) {
+            // The reviewer cannot answer: keep the worker moving instead of
+            // starting a boss turn on the model the user excluded.
+            deps.state.reviewSkipped = true;
+            deps.log("reviewer unavailable — worker decides alone");
+            return {
+              content: [{ type: "text", text: "Reviewer unavailable; decide yourself and say what you chose." }],
+            };
+          }
           return {
             content: [{ type: "text", text: "No boss model is available (check the chain and its auth)." }],
             isError: true,

@@ -296,3 +296,11 @@ test("planning again clears any steps from before", () => {
   assert.equal(s.plan, null);
   assert.deepEqual(s.steps, []);
 });
+
+test("a skipped review is not carried into the next task", () => {
+  const s = createState(2);
+  assert.equal(s.reviewSkipped, false);
+  s.reviewSkipped = true;
+  finish(s);
+  assert.equal(s.reviewSkipped, false);
+});

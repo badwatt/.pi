@@ -33,6 +33,7 @@ export function describeState(state: AutoState): string {
   const boss = state.boss ? `${state.boss.provider}/${state.boss.modelId}` : "(none)";
   const worker = state.worker ? `${state.worker.provider}/${state.worker.modelId}` : "(none)";
   const questions = state.maxAskBoss > 0 ? `${state.askedBoss}/${state.maxAskBoss}` : "disabled";
+  const skipped = state.reviewSkipped ? " review=skipped(reviewer unavailable)" : "";
   return `phase=${state.phase} boss=${boss} worker=${worker} rounds=${state.rounds}/${state.maxRounds}` +
-    ` ask_boss=${questions} automatic_reviews=${state.rounds}`;
+    ` ask_boss=${questions} automatic_reviews=${state.rounds}${skipped}`;
 }

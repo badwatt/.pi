@@ -60,6 +60,8 @@ export const hasActivity = (activity: WorkerActivity): boolean =>
 
 import { createHash } from "node:crypto";
 
+import { clip } from "./truncate.js";
+
 /**
  * Identity of the working tree's CONTENT (not the index, not HEAD).
  *
@@ -79,10 +81,7 @@ export function treeFingerprint(diff: string | null, untracked: string | null): 
 /** Keep a diff readable: the prompt pays for every character it carries. */
 export const MAX_DIFF_CHARS = 4_000;
 
-export function truncate(text: string, max = MAX_DIFF_CHARS): string {
-  if (text.length <= max) return text;
-  return `${text.slice(0, max)}\n… (${text.length - max} more characters truncated)`;
-}
+export const truncate = (text: string, max = MAX_DIFF_CHARS): string => clip(text, max);
 
 export interface ChangeInputs {
   activity: WorkerActivity;
