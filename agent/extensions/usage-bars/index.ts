@@ -39,6 +39,7 @@ import {
   formatPercent,
   formatQuota,
   lastDispatchedModel,
+  pickGaugeModel,
   providerToPiProviderId,
   resolveUsageEndpoints,
   type AccountBalance,
@@ -645,7 +646,8 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     return credential === "model" ? `model:${model?.provider ?? ""}/${model?.id ?? ""}` : "provider";
   }
 
-  function updateProviderFrom(model: ExtensionContext["model"]): boolean {    const previousProvider = state.activeProvider;
+  function updateProviderFrom(model: ExtensionContext["model"]): boolean {
+    const previousProvider = state.activeProvider;
     const previousKey = credentialKey(state.activeCredential, state.activeModel);
     const route = detectProviderRoute(model);
     state.activeProvider = route?.provider ?? null;
@@ -696,17 +698,20 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
   }
 
   /**
-   * The model that spent the quota: the last response's, and `ctx.model` only until
-   * one exists.
+   * The model the bar answers for: **the model selected right now**.
    *
-   * `ctx.model` is the session's *selection* and can be stale — autorouter keeps a
-   * virtual model when it can and otherwise switches the physical one, so while a
-   * boss runs on `minimax` the selection may already name the `opencode-go` worker
-   * (or the reverse). Preferring it showed the wrong provider's bars; the transcript
-   * cannot be stale, because it records who answered.
+   * The bars are a property of the model in play — its quota, its balance — so they
+   * follow the selection, which is exactly what `/model`, model cycling and
+   * autorouter's own switches change. This used to follow the last *dispatched* model
+   * instead, and that showed one provider's quota while another provider's model was
+   * selected.
+   *
+   * One case needs the transcript: a virtual model (`autorouter/auto`) is a selector,
+   * not a provider — no quota endpoint belongs to it — so there the model that spent
+   * the quota is the only honest answer.
    */
   function effectiveModel(ctx: ExtensionContext): ExtensionContext["model"] | null {
-    return dispatchedModel(ctx) ?? ctx.model;
+    return pickGaugeModel(ctx.model, Boolean(detectProviderRoute(ctx.model)), dispatchedModel(ctx));
   }
 
   function isClaudeSubscriptionAuth(source: string | undefined): boolean {

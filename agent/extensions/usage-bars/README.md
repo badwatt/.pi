@@ -42,14 +42,15 @@ it instead — through the same "follow the model that answered" path as the oth
 *selection* and can name the wrong role: autorouter keeps a virtual model when it
 can and otherwise calls `pi.setModel` on the physical one, so while a boss runs on
 `minimax` the selection may already point at the `opencode-go` worker. The active
-model is therefore the one named by the last assistant message — the one that spent
-the quota — and `ctx.model` only answers before the first response exists. Without
-that, the bars went stale on a role switch and vanished outright when the selection
-named the router, since no quota endpoint belongs to a router. It is read from the
-response itself on `message_end` — the event carries the answer's own `provider` and
-`model`, one event before `turn_end`, and before the message reaches the branch — with
-`turn_end` kept as the fallback for a response that carries no model. A failover moves
-the bar with it, since `model_select` never fires when the selection does not change.
+model is therefore **the one selected right now**: the bars are a property of the
+model in play — its quota, its balance — so they follow `/model`, model cycling and
+every router switch. It follows the transcript only when the selection is a virtual
+model, which is a selector and owns no quota endpoint of its own. An earlier version
+preferred the last dispatched model, and that showed one provider's quota while a
+different provider's model was selected. The dispatched model is read from the
+response on `message_end`, one event before `turn_end`, with `turn_end` as the
+fallback; a failover moves the bar with it, since `model_select` never fires when the
+selection does not change.
 Measured with a virtual model alternating providers: the new provider's name replaced
 the old one **0.04s** after the turn, and its numbers appeared at 0.79s against a
 deliberately 0.80s endpoint. An explicit `/model` still updates the bars at once: that

@@ -35,6 +35,7 @@ import {
 import { emptyActivity, hasActivity, noteActivity, type WorkerActivity } from "./changes.js";
 import { collectChanges, snapshotTree, type TreeSnapshot } from "./git.js";
 import { registerTools } from "./tools.js";
+import { baselineToolSet } from "./toolset.js";
 import { registerCommand } from "./commands.js";
 import { buildReviewContext, mapReview, reviewPolicy, stepOverride, type ReviewStep } from "./review.js";
 import { pickReviewer } from "./reviewer.js";
@@ -79,15 +80,6 @@ import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RoleModel
 
 /** Tools a boss phase must never have: the worker's write path. */
 const BOSS_BLOCKED = new Set(["edit", "write", "bash"]);
-
-/** Tools only autorouter gives out; they must never leak into the baseline. */
-const BOSS_ONLY_TOOLS = new Set([
-  "delegate_to_worker",
-  "answer_here",
-  "ask_user",
-  "ask_boss",
-  "report_partial",
-]);
 
 /** Inspector tools the boss is allowed, when the session knows them. */
 const BOSS_INSPECT = ["read", "grep", "find", "ls"];
@@ -261,9 +253,20 @@ export default function autorouter(pi: ExtensionAPI): void {
       ? [...rt.baselineTools, ASK_BOSS_TOOL, REPORT_PARTIAL_TOOL]
       : [...rt.baselineTools, REPORT_PARTIAL_TOOL];
 
-  /** The session's own tools, recaptured at each new task. */
+  /**
+   * The session's own tools, recaptured at each new task.
+   *
+   * A boss phase leaves the read-only set active, so learning the baseline from there
+   * learned `edit`/`write`/`bash` as absent — and turning the router off then handed
+   * the user a session that could not write. The catalog is consulted instead: when it
+   * knows write tools that are not active, the active set is narrowed, not the truth.
+   */
   function captureBaselineTools(): void {
-    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => !BOSS_ONLY_TOOLS.has(name));
+    rt.baselineTools = baselineToolSet({
+      active: pi.getActiveTools?.() ?? [],
+      known: (pi.getAllTools?.() ?? []).map((tool: any) => tool?.name).filter(Boolean),
+      previous: rt.baselineTools,
+    });
   }
 
   function applyTools(names: string[]): void {

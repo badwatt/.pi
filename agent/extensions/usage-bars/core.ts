@@ -523,6 +523,23 @@ export function extractUsageFromPayload(payload: unknown): { session: number; we
 }
 
 /**
+ * Which model the gauges belong to.
+ *
+ * The **selected** model wins: the bars are a property of the model in play — its
+ * quota, its balance — so they follow `/model`, model cycling and every router
+ * switch. This used to prefer the model that answered last, which showed one
+ * provider's quota while another provider's model was selected.
+ *
+ * The exception is a model that does not resolve to a provider — a virtual model
+ * (`autorouter/auto`) is a selector and owns no quota, so there the model that spent
+ * the quota is the only honest answer.
+ */
+export function pickGaugeModel<T>(current: T | null, currentResolves: boolean, dispatched: T | null): T | null {
+  if (currentResolves) return current;
+  return dispatched ?? current;
+}
+
+/**
  * The physical model the last response used, from a session branch.
  *
  * A virtual model is the session's *selection*; each assistant message records the
