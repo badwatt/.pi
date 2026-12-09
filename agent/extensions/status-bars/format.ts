@@ -264,12 +264,17 @@ export const usageStatuses = (
   return keys.map((key) => byKey.get(key)).filter((value): value is string => value !== undefined);
 };
 
+/** Columns a string occupies once the ANSI escapes are gone. */
+export const plainWidth = (text: string): number => text.replace(/\x1b\[[0-9;]*m/g, "").length;
+
 /**
  * The top bar: the memory mark on the left, the usage gauges against the right edge.
  *
- * Widths are measured on the plain text this function builds before colouring,
- * because `theme.fg` adds escapes that occupy no columns. The gap is never
- * negative, so a narrow terminal keeps both halves adjacent instead of wrapping.
+ * Widths are counted with the escapes stripped, not with `String.length`: the
+ * usage strings arrive already coloured by the extension that publishes them, and
+ * measuring their bytes made the gap one space instead of filling the line — the
+ * gauges sat at the left edge while looking correct in a unit test whose fake
+ * theme had no escapes in the values.
  */
 export const renderTopBar = (
   theme: Theme,
@@ -278,8 +283,8 @@ export const renderTopBar = (
 ): string => {
   const memory = memoryMark(theme, parts.memory);
   const usages = parts.usages.join(theme.fg("dim", "  "));
-  const leftWidth = parts.memory ? (parts.memory.trim().split(/\s+/)[0] ?? "").length : 0;
-  return memory + " ".repeat(barGap(leftWidth, usages.length, width)) + usages;
+  const leftWidth = parts.memory ? plainWidth(memory) : 0;
+  return memory + " ".repeat(barGap(leftWidth, plainWidth(usages), width)) + usages;
 };
 
 export const renderTokenStats = (theme: Theme, percent: number): string =>

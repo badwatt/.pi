@@ -1,29 +1,40 @@
 # status-bars
 
-Two compact TUI bars: a **top bar** with the memory mark on the left and the usage
-gauges on the right, and a **bottom bar** with the session stats. Replaces Pi's
-built-in header and footer on session start.
+Two bars: a **pinned row above the input** with the memory mark on the left and the
+usage gauges against the right edge, and a **footer** with the session stats.
+
+```
+🧠                          5h ▕███████░░░▏ 72% 7d ▕██████░░░░▏ 67% 5h ▕████░░░░░░▏ 42%
+◆ provider/model | ctx ▰▰▰▰▱▱▱▱  45% | ⌂ dir |  branch | 12.4 tok/s
+```
 
 Two rows instead of one because one line had stopped fitting: the model, the
 context gauge, the directory, the branch and two sets of quota bars competed for
 the same row, and at 80 columns the usage bars were truncated away entirely.
 
-```
-🧠                     5h ▕███████░░░▏ 72% 7d ▕██████░░░░▏ 67% 5h ▕████░░░░░░▏ 42% …
-◆ provider/model | ctx ▰▰▰▰▱▱▱▱  45% | ⌂ dir |  branch | 12.4 tok/s
-```
+## Why the top row sits above the input
 
-## Top bar
+Pi has no fixed top region. `WidgetPlacement` is `"aboveEditor" | "belowEditor"`,
+and `ctx.ui.setHeader` replaces the **startup banner**, which is part of the
+conversation: as soon as a session fills the screen the header scrolls away —
+exactly when a quota bar is worth having. A `setHeader` implementation was tried
+first and did scroll away in real use (a two-prompt probe did not catch it because
+the transcript had not overflowed yet).
+
+So the gauges live in a widget, the only pinned row Pi offers above the input, one
+row above the prompt. The footer remains the only bar pinned to the bottom.
+
+## Top row
 
 | Side | Content |
 | --- | --- |
 | Left | The `🧠` mark from **agentmemory**, **accent** while the daemon answers and **dim** while it does not. The plugin publishes `🧠 agentmemory` / `🧠 agentmemory off`; the word said in eight characters what the colour says in one. Whether the emoji renders in colour or monochrome belongs to the terminal and its font, so `dim` reads as "off" in most setups. Nothing published → nothing drawn |
 | Right | The usage gauges other extensions publish: `ollama-usage` (**pi-ollama-cloud**) and `@hk_net/pi-usage-bars`, in that order, against the right edge. Both are shown at once, each keeping its own colours, two spaces apart |
 
-`setHeader` is not the startup banner: Pi keeps the header above the conversation
-and repaints it, so this is a real bar. The header factory receives no footer data,
-so the footer — which does get the extension statuses — records what the top bar
-shows and asks for one repaint when it changes.
+The gap is computed with the ANSI escapes stripped. Measuring `String.length` on
+the usage strings made the gap one space, because those strings arrive already
+coloured — the gauges sat at the left edge while the unit test passed, since its
+fake theme put no escapes in the values.
 
 ## Bottom bar
 
@@ -51,7 +62,7 @@ None. The bars install themselves on `session_start` and are dropped on
 
 | File | Purpose |
 | --- | --- |
-| `index.ts` | Extension wiring: two bars, the status snapshot between them, event handlers |
+| `index.ts` | Extension wiring: the pinned row, the footer, the status snapshot between them, event handlers |
 | `format.ts` | Pure helpers (formatting, segment rendering, `renderTopBar`, router-label parsing). No runtime Pi dependencies |
 | `format.test.ts` | Unit tests for `format.ts` |
 

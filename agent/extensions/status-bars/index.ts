@@ -54,13 +54,15 @@ type FooterState = {
   lastTps: number;
   lastQueryMs: number;
   footer: FooterHandle | null;
-  /** Whether the top bar was installed (its render reads the snapshot below). */
-  header: boolean;
-  /** Change detector for the top bar: the statuses it shows, as one string. */
+  /** Whether the usage widget was installed. */
+  usageWidget: boolean;
+  /** The widget's TUI, so a status change can repaint it too. */
+  usageTui: { requestRender?: () => void } | null;
+  /** Change detector for the widget: the statuses it shows, as one string. */
   topSnapshot: string;
-  /** Raw `agentmemory` status, reduced to its emoji by the top bar. */
+  /** Raw `agentmemory` status, reduced to its emoji by the widget. */
   topMemory: string | undefined;
-  /** Usage statuses, in `USAGE_STATUS_KEYS` order, for the top bar's right side. */
+  /** Usage statuses, in `USAGE_STATUS_KEYS` order, for the widget's right side. */
   topUsages: string[];
 };
 const state: FooterState = {
@@ -71,7 +73,8 @@ const state: FooterState = {
   lastTps: 0,
   lastQueryMs: 0,
   footer: null,
-  header: false,
+  usageWidget: false,
+  usageTui: null,
   topSnapshot: "\u0000",
   topMemory: undefined,
   topUsages: [],
@@ -88,12 +91,13 @@ const disposeFooter = (): void => {
   state.footer = null;
   footer?.dispose();
 };
-/** Drop both bars: a reload or a new session must not leave a stale header. */
+/** Drop both bars: a reload or a new session must not leave a stale widget. */
 const disposeBars = (ctx: ExtensionContext): void => {
   disposeFooter();
-  if (state.header) {
-    state.header = false;
-    ctx.ui.setHeader(undefined);
+  if (state.usageWidget) {
+    state.usageWidget = false;
+    state.usageTui = null;
+    ctx.ui.setWidget(USAGE_WIDGET_ID, undefined);
   }
 };
 // ── Footer ─────────────────────────────────────────────────────────────
@@ -163,6 +167,7 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
           // Both bars belong to this extension; ask once, and the comparison above
           // stops the loop on the next frame.
           tui.requestRender();
+          state.usageTui?.requestRender?.();
         }
         const line = segments.join(theme.fg("dim", " | "));
         const padding = " ".repeat(Math.max(0, width - visibleWidth(line)));
@@ -179,18 +184,42 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
  * one row, and at 80 columns the usage bars were truncated away entirely. Two
  * single-line bars cost one extra row and let each half breathe.
  */
-const installHeader = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
+
+/**
+ * The pinned bar: the memory mark on the left, the usage gauges against the right.
+ *
+ * It lives in a widget above the editor because Pi has no fixed top region —
+ * `WidgetPlacement` is `aboveEditor` or `belowEditor`, and `setHeader` replaces the
+ * startup banner, which is part of the conversation: the moment a session fills the
+ * screen the header scrolls away, exactly when a quota bar is worth having. This
+ * row is always on screen, one row above the prompt.
+ */
+const USAGE_WIDGET_ID = "status-bars-usage";
+
+const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
-  state.header = true;
-  ctx.ui.setHeader((_tui, theme) => ({
-    invalidate() {},
-    render(width: number): string[] {
-      return [truncateToWidth(
-        renderTopBar(theme, { ...(state.topMemory ? { memory: state.topMemory } : {}), usages: state.topUsages }, width),
-        width,
-      )];
+  state.usageWidget = true;
+  ctx.ui.setWidget(
+    USAGE_WIDGET_ID,
+    (_tui, theme) => {
+      state.usageTui = _tui as { requestRender?: () => void };
+      return {
+        invalidate() {},
+        render(width: number): string[] {
+          if (state.topUsages.length === 0 && !state.topMemory) return [];
+          return [truncateToWidth(
+            renderTopBar(
+              theme,
+              { ...(state.topMemory ? { memory: state.topMemory } : {}), usages: state.topUsages },
+              width,
+            ),
+            width,
+          )];
+        },
+      };
     },
-  }));
+    { placement: "aboveEditor" },
+  );
 };
 // ── Extension entry ────────────────────────────────────────────────────
 export default function(pi: ExtensionAPI): void {
@@ -199,7 +228,7 @@ export default function(pi: ExtensionAPI): void {
       resetTimings();
     }
     disposeBars(ctx);
-    installHeader(pi, ctx);
+    installUsageWidget(pi, ctx);
     installFooter(pi, ctx);
   });
   pi.on("session_switch", (event, ctx) => {
