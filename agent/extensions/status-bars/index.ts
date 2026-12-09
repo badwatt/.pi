@@ -7,7 +7,6 @@
  *
  * Formatting, aggregation, and segment rendering live in `./format` (pure, unit-tested).
  */
-import type { AssistantMessage } from "@mariozechner/pi-ai";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -15,8 +14,6 @@ import type {
 } from "@mariozechner/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@mariozechner/pi-tui";
 import {
-  accumulateUsage,
-  collectTotals,
   formatElapsed,
   MEMORY_STATUS_KEY,
   memoryMark,
@@ -34,7 +31,6 @@ import {
   usageStatuses,
   USAGE_STATUS_KEYS,
   type ModelRef,
-  type UsageTotals,
 } from "./format.js";
 const RENDER_INTERVAL_MS = 30_000;
 /** The key autorouter publishes its label under (`ctx.ui.setStatus`). */
@@ -47,7 +43,6 @@ type FooterHandle = {
   dispose(): void;
 };
 type FooterState = {
-  usageTotals: UsageTotals;
   model: ModelRef | null;
   cwd: string;
   agentStartMs: number;
@@ -70,7 +65,6 @@ type FooterState = {
   topUsages: string[];
 };
 const state: FooterState = {
-  usageTotals: { input: 0, output: 0 },
   model: null,
   cwd: "",
   agentStartMs: 0,
@@ -123,7 +117,6 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
   state.cwd = ctx.cwd;
   state.model = (ctx.model as ModelRef | null) ?? null;
-  state.usageTotals = collectTotals(ctx);
   ctx.ui.setFooter((tui, theme, data) => {
     const unsubscribe = data.onBranchChange(() => tui.requestRender());
     const timer = setInterval(() => tui.requestRender(), RENDER_INTERVAL_MS);
@@ -323,16 +316,13 @@ export default function(pi: ExtensionAPI): void {
     installFooter(pi, ctx);
   });
   pi.on("session_switch", (event, ctx) => {
-    state.usageTotals = collectTotals(ctx);
     if (event.reason === "new") resetTimings();
     requestRender();
   });
-  pi.on("session_tree", (_event, ctx) => {
-    state.usageTotals = collectTotals(ctx);
+  pi.on("session_tree", (_event, _ctx) => {
     requestRender();
   });
-  pi.on("session_fork", (_event, ctx) => {
-    state.usageTotals = collectTotals(ctx);
+  pi.on("session_fork", (_event, _ctx) => {
     requestRender();
   });
   pi.on("agent_start", () => {
@@ -357,10 +347,7 @@ export default function(pi: ExtensionAPI): void {
     requestRender();
   });
   pi.on("turn_end", (event) => {
-    if (event.message.role === "assistant") {
-      accumulateUsage(state.usageTotals, event.message as AssistantMessage);
-      requestRender();
-    }
+    if (event.message.role === "assistant") requestRender();
   });
   pi.on("model_select", (event) => {
     state.model = (event.model as ModelRef | null) ?? null;

@@ -1,15 +1,12 @@
 /**
- * custom-footer — pure helpers for formatting, usage aggregation, and footer segments.
+ * status-bars — pure helpers for formatting and bar segments.
  *
  * This module has no runtime dependency on Pi packages (type-only imports only), so the
  * logic can be unit-tested in isolation with `node --test`.
  */
-import type { AssistantMessage } from "@mariozechner/pi-ai";
-import type { ExtensionContext, Theme } from "@mariozechner/pi-coding-agent";
+import type { Theme } from "@mariozechner/pi-coding-agent";
 
 // ── Types ──────────────────────────────────────────────────────────────
-
-export type UsageTotals = { input: number; output: number };
 
 export type ModelRef = { id: string; provider?: string };
 
@@ -43,9 +40,6 @@ export const formatElapsed = (ms: number): string => {
   return `${hours}h${remMinutes > 0 ? `${remMinutes}m` : ""}`;
 };
 
-/** Compact count: `999`, `1.5k`. */
-export const fmt = (n: number): string => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1)}k`);
-
 const tokenCount = (value: unknown): number => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -53,23 +47,7 @@ const tokenCount = (value: unknown): number => {
 
 // ── Usage aggregation ──────────────────────────────────────────────────
 
-export const accumulateUsage = (totals: UsageTotals, message: AssistantMessage): void => {
-  totals.input += tokenCount(message.usage?.input);
-  totals.output += tokenCount(message.usage?.output);
-};
-
 export const outputTokens = (usage: TokenUsage | undefined): number => tokenCount(usage?.output);
-
-/** Sum input/output tokens across the active branch. */
-export const collectTotals = (ctx: Pick<ExtensionContext, "sessionManager">): UsageTotals => {
-  const totals: UsageTotals = { input: 0, output: 0 };
-  for (const entry of ctx.sessionManager.getBranch()) {
-    if (entry.type === "message" && entry.message.role === "assistant") {
-      accumulateUsage(totals, entry.message as AssistantMessage);
-    }
-  }
-  return totals;
-};
 
 // ── Presentation ───────────────────────────────────────────────────────
 
@@ -216,6 +194,7 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
   const out: StatusSegment[] = [];
   for (const [key, value] of entries) {
     if (key === skip) continue;
+    if (IGNORED_STATUS_KEYS.includes(key as never)) continue;
     if (!value?.trim()) continue;
     out.push({ text: value, color: "dim" });
   }
@@ -233,10 +212,19 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
  * to sit here are gone on request; the gauge answers "how full is it" on its own.
  */
 /**
- * Statuses that belong to the top bar, right side: the usage indicators other
+ * Statuses this bar must ignore everywhere: not on the top row, not in the footer.
+ *
+ * `ollama-usage` is what `pi-ollama-cloud` publishes for its own bar. The vendored
+ * usage-bars draws the Ollama Cloud gauges now, so showing that key too would put
+ * two Ollama sets on screen the moment the plugin's `usageStatus` is turned back on.
+ */
+export const IGNORED_STATUS_KEYS = ["ollama-usage"] as const;
+
+/**
+ * Statuses that belong to the top bar's right side: the usage indicators other
  * extensions publish. Everything else stays in the bottom bar.
  */
-export const USAGE_STATUS_KEYS = ["ollama-usage", "@hk_net/pi-usage-bars"] as const;
+export const USAGE_STATUS_KEYS = ["@hk_net/pi-usage-bars"] as const;
 
 /** The memory indicator, reduced to its emoji, on the top bar's left side. */
 export const MEMORY_STATUS_KEY = "agentmemory";
@@ -287,5 +275,17 @@ export const renderTopBar = (
   return memory + " ".repeat(barGap(leftWidth, plainWidth(usages), width)) + usages;
 };
 
+/**
+ * The percentage shown next to the gauge, clamped.
+ *
+ * An estimate can overshoot the window — a real run rendered `318%` — and a number
+ * past 100 reads as a broken widget instead of as "this does not fit". The gauge is
+ * already clamped, so the number follows it, and a non-finite value shows 0%.
+ */
+export const displayPercent = (percent: number): string => {
+  if (!Number.isFinite(percent)) return "0%";
+  return `${Math.round(Math.min(100, Math.max(0, percent)))}%`;
+};
+
 export const renderTokenStats = (theme: Theme, percent: number): string =>
-  theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)}  ${percent.toFixed(0)}%`);
+  theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)}  ${displayPercent(percent)}`);

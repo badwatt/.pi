@@ -16,7 +16,6 @@
   },
   "packages": [
     "npm:@agentmemory/pi",
-    "npm:@hk_net/pi-usage-bars",
     "npm:@narumitw/pi-goal",
     "npm:@pi-archimedes/sudo",
     "npm:pi-lean-ctx",

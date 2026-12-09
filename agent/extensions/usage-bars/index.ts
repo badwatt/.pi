@@ -681,12 +681,16 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
   }
 
   /**
-   * `ctx.model` when it resolves to a known provider, otherwise the model the last
-   * response actually used. Without the second half a virtual model hides every
-   * bar in the session.
+   * The model that spent the quota: the last response's, and `ctx.model` only until
+   * one exists.
+   *
+   * `ctx.model` is the session's *selection* and can be stale — autorouter keeps a
+   * virtual model when it can and otherwise switches the physical one, so while a
+   * boss runs on `minimax` the selection may already name the `opencode-go` worker
+   * (or the reverse). Preferring it showed the wrong provider's bars; the transcript
+   * cannot be stale, because it records who answered.
    */
   function effectiveModel(ctx: ExtensionContext): ExtensionContext["model"] | null {
-    if (detectProviderRoute(ctx.model)) return ctx.model;
     return dispatchedModel(ctx) ?? ctx.model;
   }
 

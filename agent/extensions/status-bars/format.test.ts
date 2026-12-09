@@ -7,10 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Theme } from "@mariozechner/pi-coding-agent";
 import {
-  accumulateUsage,
-  collectTotals,
   contextPercentColor,
-  fmt,
   formatElapsed,
   outputTokens,
   otherStatuses,
@@ -26,10 +23,10 @@ import {
   BRANCH_MARK,
   renderBranch,
   contextBar,
+  displayPercent,
   resolveModel,
   shortenCwd,
   thinkingColor,
-  type UsageTotals,
 } from "./format.ts";
 
 const theme = { fg: (color: string, text: string) => `[${color}:${text}]` } as unknown as Theme;
@@ -43,13 +40,6 @@ test("formatElapsed", () => {
   assert.equal(formatElapsed(61_000), "1m1s");
   assert.equal(formatElapsed(3_600_000), "1h");
   assert.equal(formatElapsed(3_660_000), "1h1m");
-});
-
-test("fmt", () => {
-  assert.equal(fmt(0), "0");
-  assert.equal(fmt(999), "999");
-  assert.equal(fmt(1000), "1.0k");
-  assert.equal(fmt(1500), "1.5k");
 });
 
 test("resolveModel merges current with fallback", () => {
@@ -97,27 +87,6 @@ test("outputTokens normalizes non-finite and missing values", () => {
   assert.equal(outputTokens(undefined), 0);
 });
 
-test("accumulateUsage", () => {
-  const totals: UsageTotals = { input: 0, output: 0 };
-  accumulateUsage(totals, { usage: { input: 10, output: 20 } } as never);
-  assert.deepEqual(totals, { input: 10, output: 20 });
-  accumulateUsage(totals, { usage: { input: "x", output: undefined } } as never);
-  assert.deepEqual(totals, { input: 10, output: 20 });
-});
-
-test("collectTotals sums assistant messages on the branch", () => {
-  const ctx = {
-    sessionManager: {
-      getBranch: () => [
-        { type: "message", message: { role: "assistant", usage: { input: 5, output: 7 } } },
-        { type: "message", message: { role: "user" } },
-        { type: "other" },
-      ],
-    },
-  } as unknown as Parameters<typeof collectTotals>[0];
-  assert.deepEqual(collectTotals(ctx), { input: 5, output: 7 });
-});
-
 test("renderModel with and without provider", () => {
   assert.equal(renderModel(theme, { id: "gpt", provider: "openai" }, "medium"), "[accent:◆] [dim:openai][dim:/][accent:gpt]");
   assert.equal(renderModel(theme, { id: "gpt" }, "off"), "[muted:◆] [accent:gpt]");
@@ -130,6 +99,16 @@ test("renderTokenStats is the gentle-shell gauge: label, bar, gap, percentage", 
   // The gap after the bar is wider than the one after the label on purpose: the
   // block glyphs are double-width in most terminals and a single space vanished.
   assert.match(renderTokenStats(theme, 50), /▱  \d{1,3}%\]$/);
+});
+
+test("renderTokenStats clamps the percentage to what the gauge can show", () => {
+  // A real run rendered `318%` when the estimate overshot the window; the gauge was
+  // already clamped, so the number follows it instead of looking broken.
+  assert.equal(displayPercent(318), "100%");
+  assert.equal(displayPercent(-5), "0%");
+  assert.equal(displayPercent(Number.NaN), "0%");
+  assert.equal(displayPercent(45.6), "46%");
+  assert.match(renderTokenStats(theme, 318), / 100%\]$/);
 });
 
 test("contextBar fills in proportion, and never the wrong length", () => {
@@ -208,7 +187,7 @@ test("the memory mark is its emoji, and the colour is the state", () => {
   assert.equal(memoryMark(theme, "   "), "");
 });
 
-test("the top bar takes only the usage statuses, in a fixed order", () => {
+test("the top bar takes only the usage statuses it owns", () => {
   const entries: [string, string][] = [
     ["@hk_net/pi-usage-bars", "5h ▕████░░░░░░▏ 42%"],
     ["autorouter", "[🦾 work · flash]"],
@@ -216,14 +195,16 @@ test("the top bar takes only the usage statuses, in a fixed order", () => {
     ["ollama-usage", "5h ▕███████░░░▏ 72%"],
     ["empty", "  "],
   ];
-  // Ollama first: it is the provider the user watches most, and a stable order
-  // stops the right half from jumping as the statuses change shape.
-  assert.deepEqual(usageStatuses(entries), [
-    "5h ▕███████░░░▏ 72%",
-    "5h ▕████░░░░░░▏ 42%",
-  ]);
-  assert.deepEqual(usageStatuses([], ), []);
+  // `ollama-usage` is the plugin's own bar. The vendored usage-bars draws Ollama
+  // Cloud now, so the key is ignored rather than shown twice.
+  assert.deepEqual(usageStatuses(entries), ["5h ▕████░░░░░░▏ 42%"]);
+  assert.deepEqual(usageStatuses([]), []);
   assert.deepEqual(usageStatuses([["mcp", "2 servers"]]), []);
+  // Ignored means nowhere: the footer must not pick it up either.
+  assert.deepEqual(
+    otherStatuses([["ollama-usage", "5h ▕███████░░░▏ 72%"], ["mcp", "2 servers"]], "autorouter"),
+    [{ text: "2 servers", color: "dim" }],
+  );
 });
 
 test("the top bar puts memory left and usages against the right edge", () => {
