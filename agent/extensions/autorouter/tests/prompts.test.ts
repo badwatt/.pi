@@ -22,18 +22,19 @@ test("the request transcript carries the active role and delegated task", () => 
 /**
  * Ceilings: measured with the fixed state below, then rounded up ~5% — tight
  * enough that a careless +100-byte addition to a rule is caught, loose enough
- * for a rewording that keeps the length. Measured 1653 / 494 / 769 / 565 / 518 /
- * 746 / 390 bytes (plan, workPlain, workPlan, workNoAskBoss, reviewFailure,
- * reviewChanges, reviewQuestion).
+ * for a rewording that keeps the length. Measured 1653 / 855 / 1130 / 926 / 518 /
+ * 746 / 390 / 883 bytes (plan, workPlain, workPlan, workNoAskBoss, reviewFailure,
+ * reviewChanges, reviewQuestion, reviewPartial).
  */
 const BUDGET = {
   plan: 1_740,
-  workPlain: 520,
-  workPlan: 810,
-  workNoAskBoss: 595,
+  workPlain: 900,
+  workPlan: 1_190,
+  workNoAskBoss: 975,
   reviewFailure: 545,
   reviewChanges: 785,
   reviewQuestion: 410,
+  reviewPartial: 930,
 } as const;
 
 const fixedState = () => {
@@ -77,6 +78,12 @@ test("phase instructions stay under their byte budget", () => {
     state.changeSummary = "files: a.ts";
   });
   rendered("reviewQuestion", (state) => { state.phase = "review"; state.reviewReason = "question"; });
+  rendered("reviewPartial", (state) => {
+    state.phase = "review";
+    state.reviewReason = "partial";
+    state.changeSummary = "files: a.ts";
+    state.partial = { reason: "npm is not installed", unverified: ["npm test", "npm run build"] };
+  });
 });
 
 test("a cut change summary says how much was left out", () => {

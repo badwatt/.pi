@@ -14,7 +14,7 @@
 
 import type { Pricing } from "./types.js";
 
-export type LedgerRole = "boss" | "worker" | "other";
+export type LedgerRole = "boss" | "worker" | "reviewer" | "other";
 
 export interface RoleTotals {
   input: number;
@@ -46,7 +46,7 @@ const emptyTotals = (): RoleTotals => ({
 });
 
 export const emptyLedger = (): Ledger => ({
-  roles: { boss: emptyTotals(), worker: emptyTotals(), other: emptyTotals() },
+  roles: { boss: emptyTotals(), worker: emptyTotals(), reviewer: emptyTotals(), other: emptyTotals() },
   switches: 0,
   decisions: 0,
 });
@@ -99,7 +99,7 @@ const usd = (n: number): string =>
 export function formatLedger(ledger: Ledger, baselinePricing?: Pricing | null): string {
   const parts: string[] = [];
   let spent = 0;
-  for (const role of ["boss", "worker", "other"] as const) {
+  for (const role of ["boss", "worker", "reviewer", "other"] as const) {
     const totals = ledger.roles[role];
     if (totals.messages === 0) continue;
     spent += totals.cost;
@@ -140,7 +140,7 @@ export function baselineCost(ledger: Ledger, pricing: Pricing | null | undefined
   const cacheRead = pricing.cacheRead ?? 0;
   const cacheWrite = pricing.cacheWrite ?? 0;
   let total = 0;
-  for (const role of ["boss", "worker", "other"] as const) {
+  for (const role of ["boss", "worker", "reviewer", "other"] as const) {
     const totals = ledger.roles[role];
     total +=
       (totals.input * input +

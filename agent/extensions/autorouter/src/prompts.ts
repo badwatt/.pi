@@ -15,6 +15,7 @@ export const HANDOFF_TOOL = "delegate_to_worker";
 export const ANSWER_TOOL = "answer_here";
 export const ASK_TOOL = "ask_user";
 export const ASK_BOSS_TOOL = "ask_boss";
+export const REPORT_PARTIAL_TOOL = "report_partial";
 
 const BOSS_RULES = `## Role: BOSS (read-only)
 
@@ -59,7 +60,14 @@ This task is a numbered plan. When you finish step n, put \`[DONE:n]\` in your r
 marker per step as you complete it, so the review sees which steps are still open.
 `
   : ""}
-If the task is impossible or blocked, say exactly what blocks it instead of a partial guess.`;
+If the task is impossible or blocked, say exactly what blocks it instead of a partial guess.
+${state.partial === null
+  ? `
+If you finished the work but a check could not run — a missing tool, no network, a broken
+environment — call \`${REPORT_PARTIAL_TOOL}\` with the reason and the exact commands that did not
+run. That is not a failure report: the reviewer then judges what is unproven instead of reading a
+diff that proves nothing. Never use it for a check you can still fix or re-run.`
+  : ""}`;
 
 const REVIEW_RULES = (state: AutoState): string => `## Role: BOSS (review)
 
@@ -132,6 +140,45 @@ corrected task so the worker continues from it, \`${ASK_TOOL}\` if only the user
 \`${ANSWER_TOOL}\` if the task should stop here. Question ${state.askedBoss} of ${state.maxAskBoss}.`;
 
 /**
+ * The review of a worker run that says its own work is unverified.
+ *
+ * The point of the state is that "the diff looks right" cannot answer it: the
+ * gap is that nothing ran. The reviewer is told what did not run, and that it is
+ * not the same as a passed check.
+ */
+const PARTIAL_REVIEW_RULES = (state: AutoState): string => `## Role: BOSS (review unverified work)
+
+The worker finished the work but says it could not verify it. The user asked for:
+
+\`\`\`
+${clip(state.task ?? "(not recorded)", 2000)}
+\`\`\`
+
+It reported this gap:
+
+\`\`\`
+${clip(state.partial?.reason ?? "(no reason recorded)", 1200)}
+\`\`\`
+
+Checks that did NOT run (unverified, not passed):
+
+\`\`\`
+${clip(state.partial?.unverified.length ? state.partial.unverified.join("\n") : "(none named)", 2000)}
+\`\`\`
+
+What it changed:
+
+\`\`\`
+${clip(state.changeSummary ?? "(no summary was collected)", 8000)}
+\`\`\`
+${planAndProgress(state)}
+A diff cannot close this gap, so do not accept the work on the claim that it "looks right".
+Decide whether the unrun checks are essential: call \`${HANDOFF_TOOL}\` with a corrected task that
+gets them run (or that removes the dependency on them), \`${ASK_TOOL}\` if only the user can supply
+what is missing, or \`${ANSWER_TOOL}\` to hand the result over and state plainly what remains
+unverified. Round ${state.rounds} of ${state.maxRounds}.`;
+
+/**
  * The instruction block for the phase that is about to run, or undefined when
  * autorouter is not driving.
  */
@@ -140,6 +187,7 @@ export function phaseInstruction(state: AutoState): string | undefined {
   if (state.phase === "review") {
     if (state.reviewReason === "changes") return CHANGE_REVIEW_RULES(state);
     if (state.reviewReason === "question") return QUESTION_RULES(state);
+    if (state.reviewReason === "partial") return PARTIAL_REVIEW_RULES(state);
     return REVIEW_RULES(state);
   }
   if (state.phase === "work") {

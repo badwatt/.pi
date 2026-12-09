@@ -11,10 +11,12 @@ import {
   phaseForEffort,
   parseSteps,
   recordDoneSteps,
+  recordPartial,
   recordTask,
   recordToolResult,
   startBossQuestion,
   startChangeReview,
+  startPartialReview,
   startPlan,
   startReview,
   startWork,
@@ -303,4 +305,43 @@ test("a skipped review is not carried into the next task", () => {
   s.reviewSkipped = true;
   finish(s);
   assert.equal(s.reviewSkipped, false);
+});
+
+test("a numeric config that is not a number cannot disable its cap", () => {
+  // `rounds >= NaN` is always false: a typo in config.json used to make
+  // maxRounds unbounded. Anything unusable falls back to the default.
+  for (const bad of ["two", NaN, undefined, null, Infinity]) {
+    const s = createState(bad as unknown as number, null, bad as unknown as number);
+    assert.equal(s.maxRounds, 2, `maxRounds for ${String(bad)}`);
+    assert.equal(s.maxAskBoss, 0, `maxAskBoss for ${String(bad)}`);
+  }
+  // Valid values are still honoured and floored.
+  const ok = createState(3.9, null, 1.8);
+  assert.equal(ok.maxRounds, 3);
+  assert.equal(ok.maxAskBoss, 1);
+  // Zero rounds is still a cap of at least one.
+  assert.equal(createState(0).maxRounds, 1);
+});
+
+test("unverified work goes to a review and is cleared with the task", () => {
+  const s = createState(2);
+  startWork(s, worker, "do it");
+  const report = { reason: "npm is not installed", unverified: ["npm test"] };
+  recordPartial(s, report);
+  assert.deepEqual(s.partial, report);
+  assert.equal(startPartialReview(s, boss, report, "files: a.ts"), true);
+  assert.equal(s.phase, "review");
+  assert.equal(s.reviewReason, "partial");
+  assert.deepEqual(s.partial, report);
+  finish(s);
+  assert.equal(s.partial, null);
+});
+
+test("a partial review still counts against the round cap", () => {
+  const s = createState(1);
+  startWork(s, worker, "do it");
+  assert.equal(startPartialReview(s, boss, { reason: "no network", unverified: [] }, null), true);
+  // One round is the cap: a second review of any kind is refused.
+  s.phase = "work";
+  assert.equal(startPartialReview(s, boss, { reason: "again", unverified: [] }, null), false);
 });

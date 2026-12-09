@@ -69,7 +69,9 @@ Rules:
   `node --import ./tests/ts-resolve.mjs --test tests/*.test.ts` instead — autorouter does.
 - Anything that exercises real routing runs against a **loopback fake provider**:
   `tests/*.integration.py` starts a local server that speaks the provider protocol and drives Pi
-  against it. Never a real API, never a real key.
+  against it. Never a real API, never a real key. `tests/run-integrations.sh` runs every one of
+  them in sequence with a per-test timeout and exits non-zero if any failed — use it when a shell
+  timeout is shorter than a single test.
 - State in the report what was actually run. A suite that still has to be run is not a passing
   suite.
 

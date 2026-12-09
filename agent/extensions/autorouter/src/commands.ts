@@ -15,7 +15,7 @@ import { describeState } from "./status.js";
 import { formatLedger, type Ledger } from "./ledger.js";
 import { createConfigMenu } from "./tui/menu.js";
 import { promoteRef } from "./tui/menu-model.js";
-import { sharedModels, unresolvedModels } from "./validate.js";
+import { reviewerConflicts, sharedModels, unresolvedModels } from "./validate.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RegistryModel } from "./types.js";
 import type { AutoState } from "./phases.js";
 
@@ -44,6 +44,13 @@ function reportChecks(ctx: any, config: AutoConfig, reg: ModelRegistryLike | und
   if (shared.length > 0) {
     ctx.ui.notify(
       `autorouter: ⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`,
+      "warning",
+    );
+  }
+  const selfReview = reviewerConflicts(config);
+  if (selfReview.length > 0) {
+    ctx.ui.notify(
+      `autorouter: ⚠ reviewer shares a model with boss or worker: ${selfReview.join(", ")} — it reviews its own work`,
       "warning",
     );
   }
@@ -179,14 +186,18 @@ export function registerCommand(pi: ExtensionAPI, deps: CommandDeps): void {
           ? deps.config.reviewer.models.map((m) => `${m.provider}/${m.model}`).join(", ")
           : null;
         const shared = sharedModels(deps.config);
+        const selfReview = reviewerConflicts(deps.config);
         ctx.ui.notify(
           `autorouter: ${deps.config.enabled ? "on" : "off"} · boss: ${boss} · worker: ${worker}` +
             (reviewer ? ` · reviewer: ${reviewer}` : "") +
             `\n${describeState(deps.state)}\n${formatLedger(deps.ledger, deps.baselinePricing(ctx))}` +
             (shared.length > 0
               ? `\n⚠ shared boss/worker model: ${shared.join(", ")} — that model writes as the worker`
+              : "") +
+            (selfReview.length > 0
+              ? `\n⚠ reviewer shares a model with boss or worker: ${selfReview.join(", ")} — it reviews its own work`
               : ""),
-          shared.length > 0 ? "warning" : "info",
+          shared.length > 0 || selfReview.length > 0 ? "warning" : "info",
         );
         return;
       }

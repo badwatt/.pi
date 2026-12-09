@@ -146,3 +146,18 @@ test("multiple responses of the same role add up", () => {
   assert.equal(ledger.roles.worker.output, 800);
   assert.equal(ledger.roles.worker.messages, 2);
 });
+
+test("a review run on the reviewer chain is not billed to the boss", () => {
+  const ledger = emptyLedger();
+  // The same tokens: one attributed to the boss, one to a cheap reviewer.
+  recordUsage(ledger, "boss", { input: 1000, output: 100, totalTokens: 1100, cost: { total: 0.5 } });
+  recordUsage(ledger, "reviewer", { input: 1000, output: 100, totalTokens: 1100, cost: { total: 0.02 } });
+  assert.equal(ledger.roles.boss.cost, 0.5);
+  assert.equal(ledger.roles.reviewer.cost, 0.02);
+  const line = formatLedger(ledger, { input: 1, output: 2 });
+  assert.match(line, /reviewer 1k in\/100 out \$0\.02/);
+  assert.match(line, /boss 1k in\/100 out \$0\.5/);
+  // The baseline prices every role's tokens, reviewer included: 2000 input
+  // tokens at $500/M is $1.
+  assert.equal(baselineCost(ledger, { input: 500, output: 0 }), 1);
+});

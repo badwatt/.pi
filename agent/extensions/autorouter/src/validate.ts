@@ -18,6 +18,23 @@ export function sharedModels(config: AutoConfig): string[] {
 }
 
 /**
+ * Models that appear in more than one of the three chains, with the pairs.
+ *
+ * The boss sharing the worker's model is reported separately by `sharedModels`:
+ * it writes code, which is a configuration choice. A **reviewer** sharing the
+ * worker's model is a different problem — it reviews its own code, which is the
+ * one thing splitting the roles is meant to prevent — so it gets its own line.
+ */
+export function reviewerConflicts(config: AutoConfig): string[] {
+  const key = (ref: { provider: string; model: string }): string => `${ref.provider}/${ref.model}`;
+  const reviewer = new Set((config.reviewer?.models ?? []).map(key));
+  if (reviewer.size === 0) return [];
+  const worker = new Set((config.worker?.models ?? []).map(key));
+  const boss = new Set((config.boss?.models ?? []).map(key));
+  return [...new Set([...reviewer].filter((k) => worker.has(k) || boss.has(k)))].sort();
+}
+
+/**
  * Chain entries this session's catalog does not know, as `provider/model` keys.
  *
  * The `pi/defaultModel` alias is skipped: it is a setting, not a catalog entry,

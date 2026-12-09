@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sharedModels, unresolvedModels } from "../src/validate.ts";
+import { reviewerConflicts, sharedModels, unresolvedModels } from "../src/validate.ts";
 
 const cfg = (boss: string[], worker: string[]) => ({
   boss: { models: boss.map((k, i) => ({ provider: k.split("/")[0]!, model: k.split("/").slice(1).join("/"), priority: i + 1 })) },
@@ -56,4 +56,27 @@ test("a throwing registry does not take the check down", () => {
     throw new Error("nope");
   };
   assert.deepEqual(unresolvedModels([{ provider: "x", model: "gone" }], boom), ["x/gone"]);
+});
+
+test("a reviewer sharing a model with boss or worker is reported as self-review", () => {
+  const withReviewer = (boss: string[], worker: string[], reviewer: string[]) =>
+    ({
+      ...cfg(boss, worker),
+      reviewer: {
+        models: reviewer.map((k, i) => ({
+          provider: k.split("/")[0]!,
+          model: k.split("/").slice(1).join("/"),
+          priority: i + 1,
+        })),
+      },
+    }) as never;
+
+  // Reviewer == worker is the case that matters: it reviews its own code.
+  assert.deepEqual(reviewerConflicts(withReviewer(["b/boss"], ["w/worker"], ["w/worker"])), ["w/worker"]);
+  // Reviewer == boss is pointless but not dangerous, and still worth saying.
+  assert.deepEqual(reviewerConflicts(withReviewer(["b/boss"], ["w/worker"], ["b/boss", "r/cheap"])), ["b/boss"]);
+  // A distinct reviewer is the point of configuring one.
+  assert.deepEqual(reviewerConflicts(withReviewer(["b/boss"], ["w/worker"], ["r/cheap"])), []);
+  // No reviewer configured: nothing to report.
+  assert.deepEqual(reviewerConflicts(cfg(["b/boss"], ["w/worker"])), []);
 });

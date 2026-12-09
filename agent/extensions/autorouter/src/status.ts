@@ -23,7 +23,7 @@ export function statusLabel(state: AutoState, enabled: boolean): string | undefi
       const total = state.steps.length;
       // Only when the task has steps: a direct task has nothing to count.
       const steps = total > 0 ? ` · ${state.doneSteps.length}/${total}` : "";
-      return `[🦾 work · ${state.worker ? SHORT(state.worker.modelId) : "?"}${steps}]`;
+      return `[🦾 work · ${state.worker ? SHORT(state.worker.modelId) : "?"}${steps}${state.partial ? " · unverified" : ""}]`;
     }
   }
 }

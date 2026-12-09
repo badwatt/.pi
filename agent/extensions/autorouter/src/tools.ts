@@ -1,10 +1,10 @@
 /**
- * autorouter — the four tools the router adds to a run.
+ * autorouter — the tools the router adds to a run.
  *
  * Each is an exit from the phase that is running: the boss delegates, answers or
- * asks the user; the worker asks the boss. They share one deps object so this
- * file holds no state of its own — every call reads the live phase and the
- * current chains.
+ * asks the user; the worker asks the boss or reports unverified work. They share
+ * one deps object so this file holds no state of its own — every call reads the
+ * live phase and the current chains.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -13,11 +13,13 @@ import {
   ASK_BOSS_TOOL,
   ASK_TOOL,
   HANDOFF_TOOL,
+  REPORT_PARTIAL_TOOL,
 } from "./prompts.js";
 import {
   handoffToWork,
   markAnswered,
   markAskedUser,
+  recordPartial,
   startBossQuestion,
   type AutoState,
 } from "./phases.js";
@@ -243,6 +245,71 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
           content: [
             { type: "text", text: `ask_boss failed: ${err instanceof Error ? err.message : String(err)}` },
           ],
+          isError: true,
+        };
+      }
+    },
+  } as never);
+
+  pi.registerTool({
+    name: REPORT_PARTIAL_TOOL,
+    label: "Report unverified work",
+    description:
+      "Say that your checks could not run, and which ones. Use it when the work is done but you could not verify it — the reviewer then judges the gap instead of trusting the diff. Never use it to describe a failure you can still fix.",
+    promptSnippet: "Report work you could not verify, naming the checks that did not run",
+    promptGuidelines: [
+      `Use ${REPORT_PARTIAL_TOOL} when the work is written but a check could not run (missing tool, no network, a broken environment). Name the exact commands that did not run.`,
+      `Do not call ${REPORT_PARTIAL_TOOL} for a check you can still fix or re-run: fix it first.`,
+    ],
+    defaultActive: false,
+    parameters: {
+      type: "object",
+      properties: {
+        reason: { type: "string", description: "One line: what blocked the checks." },
+        unverified: {
+          type: "array",
+          items: { type: "string" },
+          description: "The exact commands or checks that did not run.",
+        },
+      },
+      required: ["reason", "unverified"],
+    } as never,
+    async execute(
+      _toolCallId: string,
+      params: { reason?: string; unverified?: unknown },
+      _signal: unknown,
+      _onUpdate: unknown,
+      ctx: any,
+    ) {
+      try {
+        if (deps.state.phase !== "work") {
+          return { content: [{ type: "text", text: "Not in the worker phase: nothing to report." }], isError: true };
+        }
+        const reason = typeof params?.reason === "string" ? params.reason.trim() : "";
+        if (!reason) {
+          return { content: [{ type: "text", text: "report_partial needs a one-line reason." }], isError: true };
+        }
+        const unverified = Array.isArray(params?.unverified)
+          ? params.unverified.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+          : [];
+        recordPartial(deps.state, { reason, unverified });
+        deps.updateStatus(ctx);
+        deps.log(`worker reported unverified work: ${reason} (${unverified.length} check(s) unrun)`);
+        return {
+          content: [
+            {
+              type: "text",
+              text:
+                unverified.length > 0
+                  ? `Reported: ${unverified.length} check(s) left unrun. The reviewer sees them as unverified, not as passed.`
+                  : "Reported as unverified: no check ran. The reviewer sees that, not a clean run.",
+            },
+          ],
+          details: { unverified },
+        };
+      } catch (err) {
+        return {
+          content: [{ type: "text", text: `report_partial failed: ${err instanceof Error ? err.message : String(err)}` }],
           isError: true,
         };
       }

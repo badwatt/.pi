@@ -48,8 +48,10 @@ import {
   phaseForEffort,
   recordTask,
   recordDoneSteps,
+  recordPartial,
   recordToolResult,
   startChangeReview,
+  startPartialReview,
   startPlan,
   startReview,
   startWork,
@@ -57,7 +59,7 @@ import {
   type AutoState,
   correctionIsUnresolved,
 } from "./phases.js";
-import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, REPORT_PARTIAL_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
 import { withSystemInstruction } from "./system-prompt.js";
 import { buildUserContext, mapUserNeed, resumeTask } from "./user-input.js";
 import { lastAssistantAborted, lastAssistantError, lastAssistantText } from "./transcript.js";
@@ -73,7 +75,13 @@ import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RoleModel
 const BOSS_BLOCKED = new Set(["edit", "write", "bash"]);
 
 /** Tools only autorouter gives out; they must never leak into the baseline. */
-const BOSS_ONLY_TOOLS = new Set(["delegate_to_worker", "answer_here", "ask_user"]);
+const BOSS_ONLY_TOOLS = new Set([
+  "delegate_to_worker",
+  "answer_here",
+  "ask_user",
+  "ask_boss",
+  "report_partial",
+]);
 
 /** Inspector tools the boss is allowed, when the session knows them. */
 const BOSS_INSPECT = ["read", "grep", "find", "ls"];
@@ -117,6 +125,12 @@ interface Runtime {
   /** The one notice per session that a configured classifier never answered. */
   classifierUnavailable: boolean;
   /**
+   * The current review turn runs on the `reviewer` chain, not the boss. Only the
+   * accounting reads it: a cheap reviewer attributed to the boss would inflate
+   * the boss's spend and distort the savings baseline.
+   */
+  reviewerActive: boolean;
+  /**
    * The last run ended on a context overflow. Pi may still recover by itself;
    * the notice waits for `agent_settled`, which only fires once it has not.
    */
@@ -143,6 +157,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     routed: null,
     reviewDegraded: false,
     classifierUnavailable: false,
+    reviewerActive: false,
     overflowPending: false,
   };
 
@@ -185,13 +200,13 @@ export default function autorouter(pi: ExtensionAPI): void {
   }
 
   const workerToolSet = (): string[] =>
-    rt.state.maxAskBoss > 0 ? [...rt.baselineTools, ASK_BOSS_TOOL] : [...rt.baselineTools];
+    rt.state.maxAskBoss > 0
+      ? [...rt.baselineTools, ASK_BOSS_TOOL, REPORT_PARTIAL_TOOL]
+      : [...rt.baselineTools, REPORT_PARTIAL_TOOL];
 
   /** The session's own tools, recaptured at each new task. */
   function captureBaselineTools(): void {
-    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter(
-      (name) => !BOSS_ONLY_TOOLS.has(name) && name !== ASK_BOSS_TOOL,
-    );
+    rt.baselineTools = (pi.getActiveTools?.() ?? []).filter((name) => !BOSS_ONLY_TOOLS.has(name));
   }
 
   function applyTools(names: string[]): void {
@@ -266,6 +281,7 @@ export default function autorouter(pi: ExtensionAPI): void {
     finish(rt.state);
     rt.retryQueued = false;
     rt.autoHandoffDone = false;
+    rt.reviewerActive = false;
     rt.activity = emptyActivity();
     applyTools(rt.baselineTools);
     // The parked model exists to survive an interruption; a clean end has
@@ -343,6 +359,8 @@ export default function autorouter(pi: ExtensionAPI): void {
    */
   function resolveReviewer(ctx: any, skip?: string) {
     const choice = pickReviewer(rt.config, (role, roleSkip) => resolveRole(role, ctx, roleSkip), skip);
+    // Accounting follows the chain that actually spent the tokens.
+    rt.reviewerActive = choice.configured;
     if (choice.configured && !choice.model) {
       log("reviewer unavailable — review not run");
       rt.state.reviewSkipped = true;
@@ -779,7 +797,13 @@ export default function autorouter(pi: ExtensionAPI): void {
 
   // Which role the current phase spends its tokens as.
   const currentRole = (): LedgerRole =>
-    rt.state.phase === "work" ? "worker" : rt.state.phase === "idle" ? "other" : "boss";
+    rt.state.phase === "work"
+      ? "worker"
+      : rt.state.phase === "idle"
+        ? "other"
+        : rt.reviewerActive
+          ? "reviewer"
+          : "boss";
 
   /** Every text block of an assistant message, thinking included. */
   const messageText = (message: any): string => {
@@ -912,10 +936,12 @@ export default function autorouter(pi: ExtensionAPI): void {
       const choice = resolveReviewer(ctx, skip);
       const boss = choice.model ?? (choice.configured ? null : resolveRole("boss", ctx));
       if (!boss && choice.configured) {
-        // A configured reviewer that cannot answer: say so and leave the task
-        // unresolved rather than review on the model the user excluded.
-        if (rt.config.ux.toast) ctx.ui.notify("autorouter: reviewer unavailable, changes not reviewed", "warning");
-        await finishTask(ctx);
+        // A configured reviewer that cannot answer: the worker FAILED and nobody
+        // looked at the failure, so the task is not finished. Park it for the
+        // user instead of closing a task whose work was never reviewed, which
+        // keeps the plan to continue from.
+        if (rt.config.ux.toast) ctx.ui.notify("autorouter: reviewer unavailable — reply to continue", "warning");
+        await parkForUser(ctx, rt.state.plan ?? rt.state.task ?? "");
         return;
       }
       if (boss && (await applyRole(boss, ctx, bossToolSet()))) {
@@ -1069,8 +1095,40 @@ export default function autorouter(pi: ExtensionAPI): void {
       const overridden = alreadyReviewed
         ? rawDecision
         : stepOverride(rawDecision, progress, rt.state.doneSteps.length > 0);
-      const decision = overridden === "review-now" ? "review-now" : rawDecision;
+      // A worker that reported unverified work is always reviewed: the gap is the
+      // thing to look at, and a routine-looking diff proves nothing about it.
+      const partial = rt.state.partial;
+      const decision = partial !== null || overridden === "review-now" ? "review-now" : rawDecision;
       const stepped = decision === "review-now" && rawDecision !== "review-now";
+      // A worker that ends without editing a file or running a command did no
+      // work at all. Reviewing that spends a boss turn to confirm a no-op, and
+      // re-delegating to the same model repeats whatever produced the silence.
+      // Move to the next model of the worker chain instead, once per task.
+      const silentNoop = rt.activity.files.length === 0 && !hasActivity(rt.activity) && !treeChanged;
+      if (silentNoop && !rt.state.workerEscalated && partial === null) {
+        const current = rt.state.worker;
+        const next = current
+          ? nextRole("worker", modelKey(current.provider, current.modelId), ctx)
+          : resolveRole("worker", ctx);
+        if (next && (await applyRole(next, ctx, workerToolSet()))) {
+          rt.state.workerEscalated = true;
+          rt.state.worker = next;
+          updateStatus(ctx);
+          log(`worker produced nothing on ${current?.modelId ?? "?"} — escalating to ${next.modelId}`);
+          pi.sendMessage(
+            {
+              customType: "autorouter-worker-escalation",
+              content:
+                "The previous attempt ended without editing a file or running a command. " +
+                "Do the work now: use the tools, then say what you changed and what you verified.",
+              display: false,
+            },
+            { deliverAs: "followUp", triggerTurn: true },
+          );
+          if (rt.config.ux.toast) ctx.ui.notify("autorouter: ⬆ worker produced nothing — trying the next model", "warning");
+          return;
+        }
+      }
       // What the boss is told about the plan: the steps, with what the worker
       // says it finished, so it judges the gap instead of the whole transcript.
       const reviewSteps: ReviewStep[] = rt.state.steps.map((step) => ({
@@ -1090,9 +1148,13 @@ export default function autorouter(pi: ExtensionAPI): void {
         // Commands alone with nothing in git: a commit moved HEAD, no byte on disk
         // changed. The fingerprint cannot see that; the empty diff settles it.
         const commandsOnlyNoChange = rt.activity.files.length === 0 && hasActivity(rt.activity) && !changed;
-        let wanted = decision === "review-now" && !commandsOnlyNoChange;
-        if (commandsOnlyNoChange) log("commands changed no content — nothing to review");
-        if (!commandsOnlyNoChange) {
+        // A partial report outranks the commands-only shortcut: a worker that ran
+        // a check, watched it fail for an environmental reason and changed nothing
+        // is the case the report exists for. Skipping the review there loses the
+        // gap and ends the task as if it were clean.
+        let wanted = partial !== null || (decision === "review-now" && !commandsOnlyNoChange);
+        if (commandsOnlyNoChange && partial === null) log("commands changed no content — nothing to review");
+        if (!commandsOnlyNoChange || partial !== null) {
           if (decision === "ask-model") {
             const endpoints = classifyEndpoints(ctx);
             if (!decisionAvailable(endpoints, rt.decisionCooldowns, now())) {
@@ -1141,23 +1203,31 @@ export default function autorouter(pi: ExtensionAPI): void {
             await finishTask(ctx);
             return;
           }
-          if (boss && (await applyRole(boss, ctx, bossToolSet())) && startChangeReview(rt.state, boss, changeSummary)) {
-            // Remember WHICH tree was reviewed, so an unchanged diff is never
-            // sent to the boss a second time.
-            rt.reviewedTree = currentTree;
-            updateStatus(ctx);
-            pi.sendMessage(
-              {
-                customType: "autorouter-change-review",
-                content:
-                  "The worker finished without an error. Review the changes before this task is accepted, " +
-                  "then delegate a corrected task or close the turn with answer_here.",
-                display: false,
-              },
-              { deliverAs: "followUp", triggerTurn: true },
-            );
-            if (rt.config.ux.toast) ctx.ui.notify("autorouter: 🧐 boss reviewing the changes", "info");
-            return;
+          if (boss && (await applyRole(boss, ctx, bossToolSet()))) {
+            const started = partial !== null
+              ? startPartialReview(rt.state, boss, partial, changeSummary)
+              : startChangeReview(rt.state, boss, changeSummary);
+            if (started) {
+              // Remember WHICH tree was reviewed, so an unchanged diff is never
+              // sent to the boss a second time.
+              rt.reviewedTree = currentTree;
+              updateStatus(ctx);
+              pi.sendMessage(
+                {
+                  customType: "autorouter-change-review",
+                  content:
+                    (partial !== null
+                      ? "The worker reported its work as unverified before this task is accepted. "
+                      : "The worker finished without an error. Review the changes before this task is accepted, ") +
+                    "then delegate a corrected task or close the turn with answer_here.",
+                  display: false,
+                },
+                { deliverAs: "followUp", triggerTurn: true },
+              );
+              const who = rt.reviewerActive ? "reviewer" : "boss";
+              if (rt.config.ux.toast) ctx.ui.notify(`autorouter: 🧐 ${who} reviewing the changes`, "info");
+              return;
+            }
           }
         }
       }

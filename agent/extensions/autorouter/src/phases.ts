@@ -9,8 +9,23 @@
 
 import type { Effort, Phase, RoleModel } from "./types.js";
 
-/** Why the boss is reviewing: a failed worker run, or the changes it made. */
-export type ReviewReason = "failure" | "changes" | "question";
+/** Why the boss is reviewing: a failed worker run, the changes it made, the
+ * worker's question, or a worker that reports its checks did not run. */
+export type ReviewReason = "failure" | "changes" | "question" | "partial";
+
+/**
+ * What a worker says it could not verify.
+ *
+ * A run that could not execute its checks is not a clean run: reporting it as
+ * one sends the boss to read a diff while the real gap is that nothing proves
+ * the diff works.
+ */
+export interface PartialReport {
+  /** One line: what blocked the checks. */
+  reason: string;
+  /** The exact commands or checks that did not run. */
+  unverified: string[];
+}
 
 /** One numbered step of a plan or a delegated task. */
 export interface Step {
@@ -69,6 +84,14 @@ export interface AutoState {
    * is told the changes went unreviewed instead of being told they passed.
    */
   reviewSkipped: boolean;
+  /** The worker's own report that its checks did not run, or null. */
+  partial: PartialReport | null;
+  /**
+   * The worker chain was already escalated once for this task because the worker
+   * produced nothing. Bounds the escalation so a dead chain cannot make the
+   * router re-run the same task for every model in it.
+   */
+  workerEscalated: boolean;
   /**
    * The numbered steps of the plan (or the delegated task). Empty for a task
    * with no numbering — then there is nothing to track and nobody was told to
@@ -78,6 +101,16 @@ export interface AutoState {
   /** Step numbers the worker reported done this task, in the order reported. */
   doneSteps: number[];
 }
+
+/**
+ * A configuration number that is not a number must not disable the cap it
+ * controls: `rounds >= NaN` is always false, so a typo in `config.json` turned
+ * `maxRounds` into "unbounded". Anything unusable falls back to the default.
+ */
+const count = (value: unknown, min: number, fallback: number): number => {
+  const n = typeof value === "number" ? Math.floor(value) : Number.NaN;
+  return Number.isFinite(n) ? Math.max(min, n) : fallback;
+};
 
 export const createState = (
   maxRounds: number,
@@ -89,9 +122,9 @@ export const createState = (
   boss: null,
   worker: null,
   rounds: 0,
-  maxRounds: Math.max(1, Math.floor(maxRounds)),
+  maxRounds: count(maxRounds, 1, 2),
   askedBoss: 0,
-  maxAskBoss: Math.max(0, Math.floor(maxAskBoss)),
+  maxAskBoss: count(maxAskBoss, 0, 0),
   correctionPending: false,
   failedInWork: false,
   lastError: null,
@@ -102,6 +135,8 @@ export const createState = (
   askedUser: false,
   reviewReason: null,
   reviewSkipped: false,
+  partial: null,
+  workerEscalated: false,
   changeSummary: null,
   bossQuestion: null,
   steps: [],
@@ -303,6 +338,34 @@ export const startBossQuestion = (s: AutoState, boss: RoleModel, question: strin
   return true;
 };
 
+/**
+ * Worker → boss because the worker says its work is unverified.
+ *
+ * Not a failure: the work may be complete and the checks simply could not run.
+ * The boss has to see the gap, because "the diff looks right" is exactly the
+ * judgement that hides a missing test run. Counted like any other review, so it
+ * is bounded by `maxRounds`.
+ */
+export const startPartialReview = (
+  s: AutoState,
+  boss: RoleModel,
+  report: PartialReport,
+  summary: string | null = null,
+): boolean => {
+  if (s.phase !== "work") return false;
+  const ok = enterReview(s, boss, "partial");
+  if (ok) {
+    s.partial = report;
+    s.changeSummary = summary;
+  }
+  return ok;
+};
+
+/** The worker said it could not verify its work. */
+export const recordPartial = (s: AutoState, report: PartialReport): void => {
+  s.partial = report;
+};
+
 /** The boss decided the request needs no code change (it called answer_here). */
 export const markAnswered = (s: AutoState): void => {
   s.answered = true;
@@ -337,7 +400,6 @@ export const needsReview = (s: AutoState): boolean =>
 
 /** Boss phases are read-only and may delegate. */
 export const isBossPhase = (s: AutoState): boolean => s.phase === "plan" || s.phase === "review";
-
 /** The run is over: back to the user's own model and tool set. */
 export const finish = (s: AutoState): void => {
   s.phase = "idle";
@@ -347,6 +409,8 @@ export const finish = (s: AutoState): void => {
   s.lastError = null;
   s.reviewReason = null;
   s.reviewSkipped = false;
+  s.partial = null;
+  s.workerEscalated = false;
   s.changeSummary = null;
   s.bossQuestion = null;
 };
