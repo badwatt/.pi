@@ -58,8 +58,6 @@ type FooterState = {
   restoreTopRow: (() => void) | null;
   /** The widget's TUI, so a status change can repaint it too. */
   usageTui: { requestRender?: () => void } | null;
-  /** The thinking level both bars are drawing at, so the rule can match Pi's lines. */
-  thinking: string;
   /** Change detector for the widget: the statuses it shows, as one string. */
   topSnapshot: string;
   /** Raw `agentmemory` status, reduced to its emoji by the widget. */
@@ -78,7 +76,6 @@ const state: FooterState = {
   topRow: false,
   restoreTopRow: null,
   usageTui: null,
-  thinking: "off",
   topSnapshot: "\u0000",
   topMemory: undefined,
   topUsages: [],
@@ -136,9 +133,6 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
       render(width: number): string[] {
         const model = resolveModel(state.model, ctx.model as ModelRef | null);
         const thinking = state.footer ? pi.getThinkingLevel() : "off";
-        // The rule under the top bar reads this, so it cannot drift from Pi's own
-        // separator colour.
-        state.thinking = thinking;
         const statuses = data.getExtensionStatuses();
         const router = statuses.get(ROUTER_STATUS_KEY);
         const segments = [
@@ -286,7 +280,6 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
     USAGE_WIDGET_ID,
     (_tui, theme) => {
       state.usageTui = _tui as { requestRender?: () => void };
-      state.thinking = pi.getThinkingLevel?.() ?? state.thinking;
       const renderRow = (width: number): string[] => {
         const hasBar = state.topUsages.length > 0 || Boolean(state.topMemory);
         const bar = hasBar
@@ -301,7 +294,7 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
           : [];
         // The rule goes below the bar whether or not anything is published: it is
         // the separator between the bars and the transcript, not decoration.
-        return [...bar, renderRule(theme, width, state.thinking)];
+        return [...bar, renderRule(theme, width, pi.getThinkingLevel?.() ?? "off")];
       };
       const bar: LayoutComponent = {
         invalidate() {},
@@ -366,6 +359,15 @@ export default function(pi: ExtensionAPI): void {
     state.model = (event.model as ModelRef | null) ?? null;
     requestRender();
   });
+  // Pi repaints its own separator lines when the level changes. The rule under the
+  // top bar is drawn by a different component in the same frame, so it must be asked
+  // to repaint too — otherwise it kept the previous colour for one frame, which reads
+  // as "the top line lags a step behind".
+  pi.on("thinking_level_select", () => {
+    requestRender();
+    state.usageTui?.requestRender?.();
+  });
+
   pi.on("session_shutdown", (_event, ctx) => {
     disposeBars(ctx);
   });
