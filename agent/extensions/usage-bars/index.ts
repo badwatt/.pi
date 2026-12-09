@@ -37,6 +37,7 @@ import {
   formatFinancialAmount,
   formatPercent,
   formatQuota,
+  lastDispatchedModel,
   providerToPiProviderId,
   resolveUsageEndpoints,
   type AccountBalance,
@@ -641,8 +642,7 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     return credential === "model" ? `model:${model?.provider ?? ""}/${model?.id ?? ""}` : "provider";
   }
 
-  function updateProviderFrom(model: ExtensionContext["model"]): boolean {
-    const previousProvider = state.activeProvider;
+  function updateProviderFrom(model: ExtensionContext["model"]): boolean {    const previousProvider = state.activeProvider;
     const previousKey = credentialKey(state.activeCredential, state.activeModel);
     const route = detectProviderRoute(model);
     state.activeProvider = route?.provider ?? null;
@@ -654,6 +654,37 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
       return true;
     }
     return false;
+  }
+
+  /**
+   * The model a request actually went to.
+   *
+   * While a virtual model drives the session (`autorouter/auto`), `ctx.model` is
+   * the selector, not the provider: it names the router, and no quota endpoint
+   * belongs to it, so the bar disappeared exactly when the router took over. The
+   * transcript records the physical model of every response — the one that spent
+   * the quota — so the last assistant message is the honest answer.
+   */
+  function dispatchedModel(ctx: ExtensionContext): ExtensionContext["model"] | null {
+    try {
+      const last = lastDispatchedModel(ctx.sessionManager.getBranch());
+      return last
+        ? ({ provider: last.provider, id: last.model } as ExtensionContext["model"])
+        : null;
+    } catch {
+      // A missing branch is not a reason to drop the bar entirely.
+      return null;
+    }
+  }
+
+  /**
+   * `ctx.model` when it resolves to a known provider, otherwise the model the last
+   * response actually used. Without the second half a virtual model hides every
+   * bar in the session.
+   */
+  function effectiveModel(ctx: ExtensionContext): ExtensionContext["model"] | null {
+    if (detectProviderRoute(ctx.model)) return ctx.model;
+    return dispatchedModel(ctx) ?? ctx.model;
   }
 
   function isClaudeSubscriptionAuth(source: string | undefined): boolean {
@@ -814,7 +845,7 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     currentContext = ctx;
     sessionController?.abort();
     sessionController = new AbortController();
-    updateProviderFrom(ctx.model);
+    updateProviderFrom(effectiveModel(ctx));
 
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = undefined;
@@ -862,11 +893,21 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     void poll();
   });
 
+  // A virtual model keeps the selection still while the router switches the model
+  // per request, so `model_select` never fires on a failover. Every response names
+  // the model that answered: when that changes the provider, the bar follows.
+  // `turn_end`, not `message_end`: at `message_end` the message is not on the branch
+  // yet, so the last assistant model there is still the previous turn's.
+  pi.on("turn_end", (_event, ctx) => {
+    currentContext = ctx;
+    if (updateProviderFrom(effectiveModel(ctx))) void poll();
+  });
+
   pi.registerCommand("usage", {
     description: "Show quota, balance, and spend for configured providers",
     handler: async (_args, ctx) => {
       currentContext = ctx;
-      updateProviderFrom(ctx.model);
+      updateProviderFrom(effectiveModel(ctx));
       if (ctx.mode !== "tui") {
         if (ctx.hasUI) ctx.ui.notify("/usage is available in interactive mode", "warning");
         return;

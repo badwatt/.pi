@@ -511,6 +511,35 @@ export function extractUsageFromPayload(payload: unknown): { session: number; we
   return session === undefined || weekly === undefined ? null : normalizeUsagePair(session, weekly);
 }
 
+/**
+ * The physical model the last response used, from a session branch.
+ *
+ * A virtual model is the session's *selection*; each assistant message records the
+ * model that actually answered, and that is the one whose quota was spent. Without
+ * this, a router hides every usage bar: `ctx.model.provider` names the router, and
+ * no quota endpoint belongs to it.
+ *
+ * Pure, so the walk is testable without a host: any entry shape other than
+ * `{type: "message", message: {role: "assistant", provider, model}}` is skipped, and
+ * a branch with nothing usable answers null rather than guessing.
+ */
+export function lastDispatchedModel(
+  branch: readonly unknown[],
+): { provider: string; model: string } | null {
+  for (let index = branch.length - 1; index >= 0; index -= 1) {
+    const entry = asObject(branch[index]);
+    if (entry?.type !== "message") continue;
+    const message = asObject(entry.message);
+    if (message?.role !== "assistant") continue;
+    const provider = message.provider;
+    const model = message.model;
+    if (typeof provider !== "string" || !provider) continue;
+    if (typeof model !== "string" || !model) continue;
+    return { provider, model };
+  }
+  return null;
+}
+
 function hydrateUsageResets(usage: UsageData, nowMs = Date.now()): UsageData {
   return {
     ...usage,

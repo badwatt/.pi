@@ -13,6 +13,7 @@ import {
   detectProvider,
   extractOpenCodeGoUsageFromPayload,
   fetchOpenCodeGoUsage,
+  lastDispatchedModel,
   providerToPiProviderId,
   resolveUsageEndpoints,
 } from "../core.ts";
@@ -122,4 +123,26 @@ test("the plan-less errors are explained instead of shown as HTTP codes", async 
 test("a 2xx with an unreadable body is reported, not rendered as zeros", async () => {
   const usage = await fetchOpenCodeGoUsage("k", { fetchFn: respond(200, { unexpected: true }).fetchFn });
   assert.equal(usage.error, "unrecognized response shape");
+});
+
+test("the bar follows the model that answered, not the session's selection", () => {
+  // The branch a virtual model leaves behind: the selection is the router, and
+  // each assistant message names the physical model that spent the quota.
+  const branch = [
+    { type: "message", message: { role: "user", content: "hi" } },
+    { type: "message", message: { role: "assistant", provider: "opencode-go", model: "oc-go" } },
+    { type: "message", message: { role: "user", content: "again" } },
+    { type: "message", message: { role: "assistant", provider: "ollama-cloud", model: "glm-5.4" } },
+  ];
+  assert.deepEqual(lastDispatchedModel(branch), { provider: "ollama-cloud", model: "glm-5.4" });
+  // Entries that are not an answered assistant message are skipped, and a branch
+  // with nothing usable answers null instead of guessing a provider.
+  assert.equal(lastDispatchedModel([]), null);
+  assert.equal(lastDispatchedModel([{ type: "message", message: { role: "user" } }]), null);
+  assert.equal(
+    lastDispatchedModel([{ type: "message", message: { role: "assistant", provider: "x" } }]),
+    null,
+    "a message without a model cannot identify a provider",
+  );
+  assert.equal(lastDispatchedModel([{ type: "model_change" }, null, "junk"]), null);
 });

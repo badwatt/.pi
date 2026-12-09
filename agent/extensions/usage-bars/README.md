@@ -21,7 +21,15 @@ below; everything else in them is unchanged.
 | The provider in `PROVIDERS`, its label, its dispatch case, the `30d` lane and the panel's monthly row | `index.ts` |
 | `tests/opencode-go.test.ts` | new |
 
-**A footer gauge that matches `pi-ollama-cloud`**, so every provider reads the
+**Works under a virtual model (autorouter).** `ctx.model` is the session's
+*selection*; while a router drives, it names the router and no quota endpoint
+belongs to it, so the bar vanished exactly when autorouter took over. The active
+model is now `ctx.model` when it resolves to a known provider, and otherwise the
+model named by the last assistant message — the one that spent the quota — read
+from the session branch on `turn_end` (at `message_end` the message is not
+persisted yet). A failover therefore moves the bar with it, since `model_select`
+never fires when the selection does not change.
+
 same way. Upstream drew an eight-cell `████░░░░` with no edges, labelled the lanes
 `S`/`W`, and appended `⟳ resets in …` twice; the footer now draws
 ten cells between edge markers with the window length as the label, and the reset
