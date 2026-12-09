@@ -47,7 +47,6 @@ type FooterHandle = {
 };
 
 type FooterState = {
-  sessionStart: number;
   usageTotals: UsageTotals;
   model: ModelRef | null;
   cwd: string;
@@ -58,7 +57,6 @@ type FooterState = {
 };
 
 const state: FooterState = {
-  sessionStart: Date.now(),
   usageTotals: { input: 0, output: 0 },
   model: null,
   cwd: "",
@@ -71,7 +69,6 @@ const state: FooterState = {
 const requestRender = (): void => state.footer?.tui.requestRender();
 
 const resetTimings = (): void => {
-  state.sessionStart = Date.now();
   state.agentStartMs = 0;
   state.lastTps = 0;
   state.lastQueryMs = 0;
@@ -125,7 +122,6 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
           // phase and its model, instead of the session model nobody is using.
           renderModelSlot(theme, model, thinking, router),
           renderTokenStats(theme, contextUsagePercent(ctx)),
-          theme.fg("dim", `◷ ${formatElapsed(Date.now() - state.sessionStart)}`),
           theme.fg("muted", `⌂ ${shortenCwd(state.cwd || ctx.cwd)}`),
         ];
 
