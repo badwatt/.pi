@@ -660,15 +660,6 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
   }
 
   /**
-   * The model a request actually went to.
-   *
-   * While a virtual model drives the session (`autorouter/auto`), `ctx.model` is
-   * the selector, not the provider: it names the router, and no quota endpoint
-   * belongs to it, so the bar disappeared exactly when the router took over. The
-   * transcript records the physical model of every response — the one that spent
-   * the quota — so the last assistant message is the honest answer.
-   */
-  /**
    * The model that just answered, read from the message itself.
    *
    * `message_end` fires before the message reaches the branch (measured), so the
@@ -683,6 +674,15 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     return { provider, id } as ExtensionContext["model"];
   }
 
+  /**
+   * The model a request actually went to.
+   *
+   * While a virtual model drives the session (`autorouter/auto`), `ctx.model` is
+   * the selector, not the provider: it names the router, and no quota endpoint
+   * belongs to it, so the bar disappeared exactly when the router took over. The
+   * transcript records the physical model of every response — the one that spent
+   * the quota — so the last assistant message is the honest answer.
+   */
   function dispatchedModel(ctx: ExtensionContext): ExtensionContext["model"] | null {
     try {
       const last = lastDispatchedModel(ctx.sessionManager.getBranch());
