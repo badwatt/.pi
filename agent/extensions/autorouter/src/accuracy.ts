@@ -21,7 +21,7 @@
  * direction is the one at risk.
  */
 
-export type EffortVerdict = "direct" | "plan";
+export type EffortVerdict = "direct" | "plan" | "answer";
 
 export interface EffortTally {
   /** Turns that started with this verdict. */
@@ -35,11 +35,14 @@ export interface EffortTally {
 export interface Accuracy {
   direct: EffortTally;
   plan: EffortTally;
+  /** Turns the classifier judged to need no execution at all. */
+  answer: EffortTally;
 }
 
 export const emptyAccuracy = (): Accuracy => ({
   direct: { total: 0, asked: 0, reviewed: 0 },
   plan: { total: 0, asked: 0, reviewed: 0 },
+  answer: { total: 0, asked: 0, reviewed: 0 },
 });
 
 export const noteEffort = (accuracy: Accuracy, verdict: EffortVerdict): void => {
@@ -58,7 +61,7 @@ export const noteOutcome = (accuracy: Accuracy, verdict: EffortVerdict, outcome:
 /** `direct 5 (1 asked, 2 reviewed)` per verdict, or "" when nothing has run. */
 export function formatAccuracy(accuracy: Accuracy): string {
   const parts: string[] = [];
-  for (const verdict of ["direct", "plan"] as const) {
+  for (const verdict of ["direct", "plan", "answer"] as const) {
     const tally = accuracy[verdict];
     if (tally.total === 0) continue;
     // Only `direct` can be misrouted: a `plan` already started with the boss.

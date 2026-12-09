@@ -1,14 +1,21 @@
 /**
  * autorouter — shared shapes.
  *
- * Two roles, one session: the boss plans and (on failure) reviews; the worker
+ * Two roles, one session: the boss plans, answers and reviews; the worker
  * implements. A decision model picks which role starts the turn.
  */
 
-export type Phase = "idle" | "plan" | "work" | "review";
+export type Phase = "idle" | "plan" | "work" | "review" | "answer";
 
-/** What the classifier decided for this user turn. */
-export type Effort = "direct" | "plan";
+/**
+ * What the classifier decided for this user turn.
+ *
+ * `plan` and `direct` both mean work has to happen. `answer` means it does not:
+ * the request is a question or an explanation, and the turn ends with a reply.
+ * Without it a question had to be called a plan, which made the label, the toast
+ * and the accuracy numbers describe something that was not happening.
+ */
+export type Effort = "direct" | "plan" | "answer";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 

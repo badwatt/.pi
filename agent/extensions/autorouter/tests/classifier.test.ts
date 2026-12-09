@@ -7,9 +7,11 @@ const answer = (choice: string, probabilities?: Record<string, number>, confiden
   answers: { effort: { type: "choice", choice, ...(probabilities ? { probabilities } : {}), ...(confidence !== undefined ? { confidence } : {}) } },
 });
 
-test("the question asks for exactly one of two named criteria", () => {
+test("the question asks for exactly one of three named criteria", () => {
   const ctx = buildEffortContext("refactor the parser");
-  assert.deepEqual(Object.keys(ctx.questions.effort.criteria), ["direct", "plan"]);
+  // A question is not a plan: `answer` is its own verdict, so the classifier is
+  // never forced to call a question a plan.
+  assert.deepEqual(Object.keys(ctx.questions.effort.criteria), ["answer", "direct", "plan"]);
   assert.equal(ctx.state.prompt, "refactor the parser");
 });
 
@@ -35,4 +37,18 @@ test("a broken classifier does not escalate every task to the boss", () => {
   // No classifier configured at all: planning every turn is the documented
   // behaviour and stays that way.
   assert.equal(effortWhenUnavailable(false), "plan");
+});
+
+test("a question is classified as answer, not as a plan", () => {
+  const verdict = mapEffort(answer("answer", { answer: 0.9 }), 0.5);
+  assert.equal(verdict?.effort, "answer");
+});
+
+test("a doubtful answer plans: swallowing work is worse than a cheap boss turn", () => {
+  const verdict = mapEffort(answer("answer", { answer: 0.2 }), 0.5);
+  assert.equal(verdict?.effort, "plan");
+});
+
+test("an unknown choice is still no verdict at all", () => {
+  assert.equal(mapEffort(answer("chat" as never), 0.5), null);
 });

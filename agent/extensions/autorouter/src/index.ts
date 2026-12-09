@@ -55,6 +55,7 @@ import {
   recordToolResult,
   startChangeReview,
   startPartialReview,
+  startAnswer,
   startPlan,
   startReview,
   startWork,
@@ -724,20 +725,32 @@ export default function autorouter(pi: ExtensionAPI): void {
     } else {
       const boss = resolveRole("boss", ctx);
       if (!boss) {
-        // No boss configured: the worker still gets the task, it just runs it
-        // directly. Better than idling on the user's own model.
+        // No boss configured: a work turn still goes to the worker, which is
+        // better than idling on the user's own model. An `answer` turn cannot be
+        // handed to the worker — it would act on a question nobody asked it to
+        // act on — so that one falls back to the user's own model.
+        if (startPhase === "answer") {
+          log("no boss for an answer turn — leaving it to the session's own model");
+          await restoreUserModel(ctx);
+          finish(rt.state);
+          updateStatus(ctx);
+          return;
+        }
         if (!(await applyRole(worker, ctx, workerToolSet()))) return;
         startWork(rt.state, worker);
       } else {
         if (!(await applyRole(boss, ctx, bossToolSet()))) return;
-        startPlan(rt.state, boss);
+        if (startPhase === "answer") startAnswer(rt.state, boss);
+        else startPlan(rt.state, boss);
       }
     }
     rt.retryQueued = false;
     rt.autoHandoffDone = false;
     updateStatus(ctx);
-    if (rt.config.ux.toast && verdict.effort === "plan") {
-      ctx.ui.notify(`autorouter: 🧠 planning on ${rt.state.boss?.modelId ?? "?"}`, "info");
+    if (rt.config.ux.toast) {
+      const who = rt.state.boss?.modelId ?? "?";
+      if (verdict.effort === "plan") ctx.ui.notify(`autorouter: 🧠 planning on ${who}`, "info");
+      if (verdict.effort === "answer") ctx.ui.notify(`autorouter: 💬 answering on ${who}`, "info");
     }
   }));
 

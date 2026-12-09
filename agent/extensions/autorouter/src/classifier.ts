@@ -1,8 +1,8 @@
 /**
  * autorouter — effort classifier.
  *
- * One decision-model question per user turn: "can the worker take this now, or
- * does it need a plan first?". Keeping it to a single choice keeps the judge
+ * One decision-model question per user turn: does this need work, needs a plan
+ * first, or is it just a question? Keeping it to a single choice keeps the judge
  * cheap (it is called on every turn) and the mapping unambiguous.
  */
 
@@ -18,11 +18,14 @@ import { clip } from "./truncate.js";
 export const EFFORT_QUESTION = "effort";
 
 export const EFFORT_INSTRUCTIONS =
-  "How should an assistant start on `prompt`? Choose `direct` when the task can be executed " +
-  "immediately by one worker without deciding anything first. Choose `plan` when the work needs " +
-  "design, decomposition, or a decision the requester has not made yet.";
+  "How should an assistant handle `prompt`? Choose `answer` when the user asks for information, an " +
+  "explanation, an opinion, or a review of work already done — nothing is expected to happen " +
+  "afterwards. Choose `direct` when work has to happen and one worker can execute it immediately " +
+  "without deciding anything first. Choose `plan` when work has to happen and it needs design, " +
+  "decomposition, or a decision the requester has not made yet.";
 
 export const EFFORT_CRITERIA = {
+  answer: "Nothing to execute: a question, an explanation, an opinion, a review of what exists.",
   direct: "Well-specified execution: fix, implement, refactor, test, document — the path is known.",
   plan: "Needs direction first: ambiguous scope, architecture, trade-offs, or several deliverables.",
 } as const;
@@ -33,7 +36,6 @@ export interface EffortContextLike {
     effort: { type: "choice"; instructions: string; criteria: Record<string, string> };
   };
 }
-
 /**
  * Build the effort context with an optional slice of the conversation.
  *
@@ -68,7 +70,6 @@ export function buildEffortContext(prompt: string, conversation?: string): Effor
  *     notice says why the turn was not classified.
  */
 export const effortWhenUnavailable = (configured: boolean): Effort => (configured ? "direct" : "plan");
-
 /**
  * Map an answer onto the router's verdict.
  *
@@ -84,7 +85,7 @@ export function mapEffort(
     const answer = (raw.answers as Record<string, any>)?.[EFFORT_QUESTION];
     if (!answer || answer.type !== "choice") return null;
     const choice = typeof answer.choice === "string" ? answer.choice.toLowerCase() : null;
-    if (choice !== "direct" && choice !== "plan") return null;
+    if (choice !== "direct" && choice !== "plan" && choice !== "answer") return null;
     const probabilities = answer.probabilities;
     const confidence =
       typeof probabilities?.[choice] === "number"
@@ -93,6 +94,8 @@ export function mapEffort(
           ? answer.confidence
           : undefined;
     if (confidence !== undefined && confidence < minConfidence) {
+      // Uncertainty plans: a boss turn is read-only and cheap, and a doubtful
+      // `answer` would swallow work the user expected to happen.
       return { effort: "plan", ...(confidence !== undefined ? { confidence } : {}) };
     }
     return { effort: choice as Effort, ...(confidence !== undefined ? { confidence } : {}) };

@@ -17,6 +17,8 @@ export function statusLabel(state: AutoState, enabled: boolean): string | undefi
       return undefined;
     case "plan":
       return `[🧠 plan · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
+    case "answer":
+      return `[💬 answer · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
     case "review":
       return `[🧐 review ${state.rounds}/${state.maxRounds} · ${state.boss ? SHORT(state.boss.modelId) : "?"}]`;
     case "work": {

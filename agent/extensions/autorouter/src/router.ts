@@ -24,7 +24,7 @@ export interface RouteState {
 
 /** Which role drives a request in this phase. */
 export const roleForPhase = (phase: Phase): "worker" | "boss" =>
-  phase === "plan" || phase === "review" ? "boss" : "worker";
+  phase === "plan" || phase === "review" || phase === "answer" ? "boss" : "worker";
 
 const sameModel = (a: RoleModel | null, b: RoleModel | null | undefined): boolean =>
   !a && !b ? true : !!a && !!b && a.provider === b.provider && a.modelId === b.modelId &&

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { roleForPhase } from "../src/router.ts";
 import { test } from "node:test";
 import {
   awaitUser,
@@ -9,6 +10,7 @@ import {
   markAnswered,
   needsReview,
   phaseForEffort,
+  isBossPhase,
   parseSteps,
   recordDoneSteps,
   recordPartial,
@@ -17,6 +19,7 @@ import {
   startBossQuestion,
   startChangeReview,
   startPartialReview,
+  startAnswer,
   startPlan,
   startReview,
   startWork,
@@ -354,4 +357,22 @@ test("a reported gap does not leak into the corrected run", () => {
   // The boss delegates a correction: the next run has no report of its own yet.
   assert.equal(handoffToWork(s, worker, "1. install npm and rerun the tests"), true);
   assert.equal(s.partial, null);
+});
+
+test("an answer turn is a boss phase, and never a work turn", () => {
+  const s = createState(2);
+  startAnswer(s, boss);
+  assert.equal(s.phase, "answer");
+  assert.equal(isBossPhase(s), true);
+  // The read-only gate keys off this: an answer turn must not gain write tools.
+  assert.equal(roleForPhase("answer"), "boss");
+});
+
+test("planning from an answer turn is possible, but the turn itself delegates nothing", () => {
+  const s = createState(2);
+  startAnswer(s, boss);
+  // The boss may still hand over work if it turns out there is some, but that is
+  // an explicit delegation, not the default path of the phase.
+  assert.equal(handoffToWork(s, worker, "1. do it"), true);
+  assert.equal(s.phase, "work");
 });

@@ -235,6 +235,23 @@ export const startPlan = (s: AutoState, boss: RoleModel): void => {
   s.bossQuestion = null;
 };
 
+/**
+ * The boss answers instead of planning: the classifier decided nothing has to be
+ * executed. It reads what it needs and closes with `answer_here`; a plain reply
+ * also ends the turn, because there is no work to hand over.
+ */
+export const startAnswer = (s: AutoState, boss: RoleModel): void => {
+  s.phase = "answer";
+  s.boss = boss;
+  setPlan(s, null);
+  s.pendingTask = null;
+  s.answered = false;
+  s.askedUser = false;
+  s.reviewReason = null;
+  s.changeSummary = null;
+  s.bossQuestion = null;
+};
+
 /** The worker runs the turn directly (simple task). */
 export const startWork = (s: AutoState, worker: RoleModel): void => {
   s.phase = "work";
@@ -271,11 +288,15 @@ export const recordTask = (s: AutoState, task: string): void => {
 };
 
 /**
- * Boss → worker. Allowed from a plan and from a review (the retry). Returns
- * false when the current phase never delegates.
+ * Boss → worker. Allowed from a plan, an answer and a review (the retry).
+ *
+ * The answer phase is included on purpose: if the classifier decided nothing has
+ * to be executed and the boss finds that something does, it must be able to hand
+ * the work over rather than ask the user to repeat themselves. Returns false when
+ * the current phase never delegates.
  */
 export const handoffToWork = (s: AutoState, worker: RoleModel, task?: string): boolean => {
-  if (s.phase !== "plan" && s.phase !== "review") return false;
+  if (s.phase !== "plan" && s.phase !== "review" && s.phase !== "answer") return false;
   const isCorrection = s.phase === "review" && s.reviewReason === "changes";
   if (task !== undefined) setPlan(s, task);
   startWork(s, worker);
@@ -413,7 +434,8 @@ export const needsReview = (s: AutoState): boolean =>
   s.phase === "work" && s.failedInWork && s.rounds < s.maxRounds;
 
 /** Boss phases are read-only and may delegate. */
-export const isBossPhase = (s: AutoState): boolean => s.phase === "plan" || s.phase === "review";
+export const isBossPhase = (s: AutoState): boolean =>
+  s.phase === "plan" || s.phase === "review" || s.phase === "answer";
 /** The run is over: back to the user's own model and tool set. */
 export const finish = (s: AutoState): void => {
   s.phase = "idle";
@@ -431,4 +453,5 @@ export const finish = (s: AutoState): void => {
 };
 
 /** Which role a turn starts on, from the classifier's verdict. */
-export const phaseForEffort = (effort: Effort): Phase => (effort === "direct" ? "work" : "plan");
+export const phaseForEffort = (effort: Effort): Phase =>
+  effort === "direct" ? "work" : effort === "answer" ? "answer" : "plan";
