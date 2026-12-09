@@ -85,6 +85,24 @@ export const shortenCwd = (cwd: string): string => {
 export const contextPercentColor = (percent: number): ContextColor =>
   percent > PCT_ERROR ? "error" : percent > PCT_WARNING ? "warning" : "success";
 
+/** Cells in the context gauge. Eight is enough to read at a glance without
+ *  stealing the room the model and the counters need. */
+export const CONTEXT_BAR_CELLS = 8;
+
+/**
+ * The context gauge, in the shape gentle-shell uses: `▰▰▰▰▱▱▱▱`.
+ *
+ * A percentage alone reads as a number you have to interpret; the bar reads as
+ * "how full is it" before you have interpreted anything. Rounded, and clamped, so
+ * a NaN or an overflowing estimate cannot produce a bar of the wrong length.
+ */
+export const contextBar = (percent: number, cells: number = CONTEXT_BAR_CELLS): string => {
+  const total = Math.max(1, Math.floor(cells));
+  const usable = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
+  const filled = Math.round((usable / 100) * total);
+  return "▰".repeat(filled) + "▱".repeat(total - filled);
+};
+
 export const thinkingColor = (level: string): ThinkingColor =>
   level === "high" ? "warning" : level === "medium" ? "accent" : level === "low" ? "dim" : "muted";
 
@@ -181,4 +199,4 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
 
 export const renderTokenStats = (theme: Theme, totals: UsageTotals, percent: number): string =>
   `${theme.fg("accent", `${fmt(totals.input)}/${fmt(totals.output)}`)} ` +
-  theme.fg(contextPercentColor(percent), `${percent.toFixed(0)}%`);
+  theme.fg(contextPercentColor(percent), `${contextBar(percent)} ${percent.toFixed(0)}%`);

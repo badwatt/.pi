@@ -19,6 +19,7 @@ import {
   renderModelSlot,
   renderRouterStatus,
   renderTokenStats,
+  contextBar,
   resolveModel,
   shortenCwd,
   thinkingColor,
@@ -108,9 +109,25 @@ test("renderModel with and without provider", () => {
   assert.equal(renderModel(theme, { id: "gpt" }, "off"), "[muted:◆] [accent:gpt]");
 });
 
-test("renderTokenStats applies percent color", () => {
-  assert.equal(renderTokenStats(theme, { input: 1234, output: 567 }, 80), "[accent:1.2k/567] [error:80%]");
-  assert.equal(renderTokenStats(theme, { input: 0, output: 0 }, 50), "[accent:0/0] [success:50%]");
+test("renderTokenStats draws the context as a gauge before the percentage", () => {
+  assert.equal(
+    renderTokenStats(theme, { input: 1234, output: 567 }, 80),
+    "[accent:1.2k/567] [error:▰▰▰▰▰▰▱▱ 80%]",
+  );
+  assert.equal(renderTokenStats(theme, { input: 0, output: 0 }, 50), "[accent:0/0] [success:▰▰▰▰▱▱▱▱ 50%]");
+});
+
+test("contextBar fills in proportion, and never the wrong length", () => {
+  // The shape gentle-shell uses: eight cells, rounded.
+  assert.equal(contextBar(0), "▱▱▱▱▱▱▱▱");
+  assert.equal(contextBar(45), "▰▰▰▰▱▱▱▱");
+  assert.equal(contextBar(100), "▰▰▰▰▰▰▰▰");
+  // `0/0 0%` is what an empty session shows: the gauge must not claim room used.
+  assert.equal(contextBar(Number.NaN), "▱▱▱▱▱▱▱▱");
+  // An estimate that overshoots cannot draw nine cells.
+  assert.equal(contextBar(150), "▰▰▰▰▰▰▰▰");
+  assert.equal(contextBar(-5), "▱▱▱▱▱▱▱▱");
+  assert.equal(contextBar(50, 4), "▰▰▱▱");
 });
 
 test("parseRouterStatus strips the router's own brackets and finds the phase", () => {
