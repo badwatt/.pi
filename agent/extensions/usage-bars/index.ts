@@ -668,6 +668,21 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
    * transcript records the physical model of every response — the one that spent
    * the quota — so the last assistant message is the honest answer.
    */
+  /**
+   * The model that just answered, read from the message itself.
+   *
+   * `message_end` fires before the message reaches the branch (measured), so the
+   * transcript is still one turn behind there — but the event carries the answer's own
+   * `provider`/`model`, which is the earliest moment the router's choice is knowable.
+   */
+  function modelFromMessage(message: any): ExtensionContext["model"] | null {
+    const provider = message?.provider;
+    const id = message?.model;
+    if (typeof provider !== "string" || !provider) return null;
+    if (typeof id !== "string" || !id) return null;
+    return { provider, id } as ExtensionContext["model"];
+  }
+
   function dispatchedModel(ctx: ExtensionContext): ExtensionContext["model"] | null {
     try {
       const last = lastDispatchedModel(ctx.sessionManager.getBranch());
@@ -903,9 +918,19 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
 
   // A virtual model keeps the selection still while the router switches the model
   // per request, so `model_select` never fires on a failover. Every response names
-  // the model that answered: when that changes the provider, the bar follows.
-  // `turn_end`, not `message_end`: at `message_end` the message is not on the branch
-  // yet, so the last assistant model there is still the previous turn's.
+  // the model that answered, and `message_end` hands that message to us before it is
+  // persisted — one event earlier than `turn_end`, which is what "the bars change when
+  // the model changes" needs. `turn_end` stays as the fallback for a response the
+  // event did not carry a model on.
+  pi.on("message_end", (event, ctx) => {
+    currentContext = ctx;
+    const message = (event as { message?: { role?: string } })?.message;
+    if (message?.role !== "assistant") return;
+    const model = modelFromMessage(message);
+    if (!model) return;
+    if (updateProviderFrom(model)) void poll();
+  });
+
   pi.on("turn_end", (_event, ctx) => {
     currentContext = ctx;
     if (updateProviderFrom(effectiveModel(ctx))) void poll();

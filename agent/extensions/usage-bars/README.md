@@ -45,11 +45,15 @@ can and otherwise calls `pi.setModel` on the physical one, so while a boss runs 
 model is therefore the one named by the last assistant message — the one that spent
 the quota — and `ctx.model` only answers before the first response exists. Without
 that, the bars went stale on a role switch and vanished outright when the selection
-named the router, since no quota endpoint belongs to a router. It is read on
-`turn_end`, because at `message_end` the message is not on the branch yet, and a
-failover moves the bar with it, since `model_select` never fires when the selection
-does not change. An explicit `/model` still updates the bars at once: that is the
-user's decision, not a guess about who is running.
+named the router, since no quota endpoint belongs to a router. It is read from the
+response itself on `message_end` — the event carries the answer's own `provider` and
+`model`, one event before `turn_end`, and before the message reaches the branch — with
+`turn_end` kept as the fallback for a response that carries no model. A failover moves
+the bar with it, since `model_select` never fires when the selection does not change.
+Measured with a virtual model alternating providers: the new provider's name replaced
+the old one **0.04s** after the turn, and its numbers appeared at 0.79s against a
+deliberately 0.80s endpoint. An explicit `/model` still updates the bars at once: that
+is the user's decision, not a guess about who is running.
 
 **The gauge itself follows `pi-ollama-cloud`.** Upstream drew an eight-cell
 `████░░░░` with no edges, labelled the lanes
