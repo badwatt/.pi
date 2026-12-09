@@ -110,10 +110,13 @@ test("renderModel with and without provider", () => {
   assert.equal(renderModel(theme, { id: "gpt" }, "off"), "[muted:◆] [accent:gpt]");
 });
 
-test("renderTokenStats is the gentle-shell gauge: label, bar, space, percentage", () => {
-  assert.equal(renderTokenStats(theme, 95), "[error:ctx ▰▰▰▰▰▰▰▰ 95%]");
-  assert.equal(renderTokenStats(theme, 80), "[warning:ctx ▰▰▰▰▰▰▱▱ 80%]");
-  assert.equal(renderTokenStats(theme, 50), "[success:ctx ▰▰▰▰▱▱▱▱ 50%]");
+test("renderTokenStats is the gentle-shell gauge: label, bar, gap, percentage", () => {
+  assert.equal(renderTokenStats(theme, 95), "[error:ctx ▰▰▰▰▰▰▰▰  95%]");
+  assert.equal(renderTokenStats(theme, 80), "[warning:ctx ▰▰▰▰▰▰▱▱  80%]");
+  assert.equal(renderTokenStats(theme, 50), "[success:ctx ▰▰▰▰▱▱▱▱  50%]");
+  // The gap after the bar is wider than the one after the label on purpose: the
+  // block glyphs are double-width in most terminals and a single space vanished.
+  assert.match(renderTokenStats(theme, 50), /▱  \d{1,3}%\]$/);
 });
 
 test("contextBar fills in proportion, and never the wrong length", () => {

@@ -201,12 +201,14 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
 };
 
 /**
- * The context segment, in gentle-shell's shape: `ctx ▰▰▰▰▱▱▱▱ 45%`.
+ * The context segment, in gentle-shell's shape: `ctx ▰▰▰▰▱▱▱▱  45%`.
  *
  * The `ctx` label is what makes the gauge readable on a footer that also carries
  * a model, an elapsed time and a directory — without it the bar is a run of
- * blocks with no owner. The input/output counts that used to sit here are gone on
- * request; the gauge answers "how full is it" on its own.
+ * blocks with no owner. The gap after the bar is two spaces, not one: `▱` is an
+ * ambiguous-width character, and most terminals draw it double-width, so a single
+ * space reads narrower than the one after `ctx`. The input/output counts that used
+ * to sit here are gone on request; the gauge answers "how full is it" on its own.
  */
 export const renderTokenStats = (theme: Theme, percent: number): string =>
-  theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)} ${percent.toFixed(0)}%`);
+  theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)}  ${percent.toFixed(0)}%`);
