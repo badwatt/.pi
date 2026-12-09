@@ -88,15 +88,13 @@ test("outputTokens normalizes non-finite and missing values", () => {
   assert.equal(outputTokens(undefined), 0);
 });
 
-test("the rule under the top bar takes its colour from the thinking level", () => {
-  // Same colour as the `◆` that marks the bottom bar's model: one widget, one
-  // accent. The line spans the full width so it cannot look like stray glyphs.
-  assert.equal(renderRule(theme, "high", 4), "[warning:────]");
-  assert.equal(renderRule(theme, "medium", 3), "[accent:───]");
-  assert.equal(renderRule(theme, "low", 2), "[dim:──]");
-  assert.equal(renderRule(theme, "off", 2), "[muted:──]");
+test("the rule under the top bar is the accent Pi uses for its own separators", () => {
+  // Measured on a real frame: the lines Pi paints around the editor are accent
+  // (`38;5;5`), not the thinking colour — this rule belongs to that family.
+  assert.equal(renderRule(theme, 4), "[accent:────]");
+  assert.equal(renderRule(theme, 2), "[accent:──]");
   // A zero-width terminal asks for nothing, not for a negative repeat.
-  assert.equal(renderRule(theme, "high", 0), "[warning:]");
+  assert.equal(renderRule(theme, 0), "[accent:]");
 });
 
 test("renderModel with and without provider", () => {

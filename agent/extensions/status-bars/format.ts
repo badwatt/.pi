@@ -288,13 +288,13 @@ export const displayPercent = (percent: number): string => {
 };
 
 /**
- * A full-width rule under the top bar, in the same colour as the `◆` that marks the
- * bottom bar's model — the thinking level. Two bars without a rule read as one block
- * with the transcript; the line is what separates them, and taking the marker's
- * colour keeps the two bars visibly from the same widget.
+ * A full-width rule under the top bar, in the same `accent` Pi draws its own
+ * separators with — the lines it paints around the editor, measured as `38;5;5` on a
+ * real frame. The bars are this footer's furniture, so their rule is the same kind of
+ * line, not an accent that follows the thinking level.
  */
-export const renderRule = (theme: Theme, thinking: string, width: number): string =>
-  theme.fg(thinkingColor(thinking), "─".repeat(Math.max(0, Math.floor(width))));
+export const renderRule = (theme: Theme, width: number): string =>
+  theme.fg("accent", "─".repeat(Math.max(0, Math.floor(width))));
 
 export const renderTokenStats = (theme: Theme, percent: number): string =>
   theme.fg(contextPercentColor(percent), `ctx ${contextBar(percent)}  ${displayPercent(percent)}`);

@@ -58,14 +58,6 @@ type FooterState = {
   restoreTopRow: (() => void) | null;
   /** The widget's TUI, so a status change can repaint it too. */
   usageTui: { requestRender?: () => void } | null;
-  /**
-   * The thinking level the bottom bar is drawing right now.
-   *
-   * The rule under the top bar takes its colour from the same `◆` marker, so it must
-   * read the same value the footer read — not ask for the level again, which can
-   * differ between the moment the rule renders and the moment the marker does.
-   */
-  thinking: string;
   /** Change detector for the widget: the statuses it shows, as one string. */
   topSnapshot: string;
   /** Raw `agentmemory` status, reduced to its emoji by the widget. */
@@ -84,7 +76,6 @@ const state: FooterState = {
   topRow: false,
   restoreTopRow: null,
   usageTui: null,
-  thinking: "off",
   topSnapshot: "\u0000",
   topMemory: undefined,
   topUsages: [],
@@ -142,9 +133,6 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
       render(width: number): string[] {
         const model = resolveModel(state.model, ctx.model as ModelRef | null);
         const thinking = state.footer ? pi.getThinkingLevel() : "off";
-        // The top bar's rule is drawn from this same value, so the two bars cannot
-        // disagree about the colour.
-        state.thinking = thinking;
         const statuses = data.getExtensionStatuses();
         const router = statuses.get(ROUTER_STATUS_KEY);
         const segments = [
@@ -306,7 +294,7 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
           : [];
         // The rule goes below the bar whether or not anything is published: it is
         // the separator between the bars and the transcript, not decoration.
-        return [...bar, renderRule(theme, state.thinking, width)];
+        return [...bar, renderRule(theme, width)];
       };
       const bar: LayoutComponent = {
         invalidate() {},
