@@ -68,3 +68,39 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+
+---
+
+<!-- lean-ctx-rules -->
+<!-- version: 13 -->
+
+lean-ctx routing — the host's built-in tools map to:
+• Read/cat -> ctx_read(path, mode)
+• Grep -> ctx_search(pattern, path)
+• Shell/bash -> ctx_shell(command)
+• Glob/find -> ctx_glob(pattern)
+• ls/find -> ctx_tree(path, depth)
+This covers built-in file/search/shell tools only; other MCP servers keep their own jobs.
+
+By task:
+• Unfamiliar code -> ctx_compose (search + read + symbols in one call)
+• Read -> ctx_read(mode=signatures|map|full); edit -> ctx_patch
+• Symbol -> ctx_search(action=symbol); meaning -> ctx_search(action=semantic)
+• Callers/impact -> ctx_callgraph; memory -> ctx_session
+
+RECOVER: compression is reversible — read the shown path (no MCP) or ctx_read(raw=true), never re-read line-by-line.
+
+ROOTS: ctx_* read ~ projects, write the active one; ~/.ssh etc. closed. Use native Read for out-of-root; `lean-ctx doctor` shows effective roots.
+
+Other tools: ctx_call(tool=<name>).
+<!-- lean-ctx-compression -->
+OUTPUT STYLE: dense
+- Each statement = one atomic fact line
+- Use abbreviations: fn, cfg, impl, deps, req, res, ctx, err, ret
+- Diff lines only (+/-/~), never repeat unchanged code
+- Symbols: → (causes), + (adds), − (removes), ~ (modifies), ∴ (therefore)
+- No narration, no filler, no hedging
+- BUDGET: ≤200 tokens per response unless code block required
+<!-- /lean-ctx-compression -->
+Pi (pi-lean-ctx), for each tool it lists: Grep -> ctx_grep(pattern, path), Glob/find -> ctx_find(pattern, path), ls -> ctx_ls(path); ctx_search, ctx_glob and ctx_tree also only when listed.
+<!-- /lean-ctx-rules -->
