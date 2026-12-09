@@ -6,13 +6,17 @@ Custom TUI status bar with real-time session stats. Replaces the default footer 
 
 | Segment            | Description                                                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------- |
-| `◆ provider/model` | Current model + thinking level indicator (◆ color: high=warning, medium=accent, low=dim, off=muted)  |
+| `◆ provider/model` | Current model + thinking level indicator (◆ color: high=warning, medium=accent, low=dim, off=muted). **While autorouter drives, this slot shows the router's phase instead** — `◆ 🦾 work · flash · 2/3`, `◆ 🧠 plan · astra`, `◆ 🧐 review 1/2 · cheap` — coloured by role (plan=accent, work=success, review=warning), and the model returns when autorouter clears its status |
 | `in/out ctx%`      | Token counts (input/output) + context window usage % (color: >75%=error, >50%=warning, else=success) |
 | `◷ elapsed`        | Time since session start (auto-updates every 30s)                                                    |
 | `⌂ cwd`            | Last 2 segments of working directory                                                                 |
 | `⎇ branch`         | Current git branch (if any)                                                                          |
 | `tok/s`            | Output tokens per second from last agent turn                                                        |
 | `query time`       | Wall-clock duration of last agent turn                                                               |
+
+## Interactions
+
+- **autorouter** publishes its phase under the status key `autorouter`. While that key is set, its label takes over the model slot and is removed from the trailing extension-status segment, so the phase is never shown twice. Nothing is hard-wired: any extension that sets that key gets the same treatment, and clearing the key restores the model.
 
 ## Commands
 
@@ -31,7 +35,7 @@ None. The footer installs automatically on session start in interactive (`tui`) 
 | File             | Purpose                                                                                      |
 | ---------------- | -------------------------------------------------------------------------------------------- |
 | `index.ts`       | Extension wiring: event handlers, footer lifecycle                                           |
-| `format.ts`      | Pure helpers (formatting, usage aggregation, segment rendering). No runtime Pi dependencies. |
+| `format.ts`      | Pure helpers (formatting, usage aggregation, segment rendering, router-label parsing). No runtime Pi dependencies. |
 | `format.test.ts` | Unit tests for `format.ts`                                                                   |
 
 ## Tests

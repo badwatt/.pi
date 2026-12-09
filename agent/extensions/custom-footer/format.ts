@@ -95,6 +95,67 @@ export const renderModel = (theme: Theme, model: ModelRef, thinking: string): st
     : `${marker} ${theme.fg("accent", model.id)}`;
 };
 
+// ── Router status in the model slot ────────────────────────────────────
+
+/** The three phases autorouter drives, as it names them in its own label. */
+export type RouterRole = "plan" | "work" | "review";
+
+const ROUTER_COLORS: Record<RouterRole, "accent" | "success" | "warning"> = {
+  plan: "accent",
+  work: "success",
+  review: "warning",
+};
+
+/**
+ * Split `[🧠 plan · astra]` into the phase it names and the text to show.
+ *
+ * The brackets are autorouter's own framing and would read as noise in the
+ * footer, where the `◆` marker already delimits the segment.
+ */
+export const parseRouterStatus = (status: string): { role: RouterRole | null; text: string } => {
+  const text = status.trim().replace(/^\[/, "").replace(/\]$/, "").trim();
+  // An optional leading emoji, then the phase word: `🧠 plan · astra`.
+  const match = /^(?:\S+\s+)?(plan|work|review)\b/.exec(text);
+  const role = (match?.[1] ?? null) as RouterRole | null;
+  return { role, text };
+};
+
+/** The autorouter label as a footer segment, coloured by the phase it is in. */
+export const renderRouterStatus = (theme: Theme, status: string): string => {
+  const { role, text } = parseRouterStatus(status);
+  const color = role ? ROUTER_COLORS[role] : "dim";
+  return `${theme.fg(color, "◆")} ${theme.fg(color, text)}`;
+};
+
+/**
+ * What goes in the model slot: the router's phase while it is driving, the
+ * model otherwise. This is the whole point of the slot — one place that answers
+ * "what is working right now", instead of two segments saying it twice.
+ */
+export const renderModelSlot = (
+  theme: Theme,
+  model: ModelRef,
+  thinking: string,
+  routerStatus: string | undefined,
+): string =>
+  routerStatus && routerStatus.trim()
+    ? renderRouterStatus(theme, routerStatus)
+    : renderModel(theme, model, thinking);
+
+/**
+ * Extension statuses for the trailing segment, minus the one already shown in
+ * the model slot: otherwise the router would appear twice on the same line.
+ */
+export const otherStatuses = (entries: Iterable<[string, string]>, skip: string): string[] => {
+  const out: string[] = [];
+  for (const [key, value] of entries) {
+    if (key === skip) continue;
+    if (!value?.trim()) continue;
+    out.push(value);
+  }
+  return out;
+};
+
 export const renderTokenStats = (theme: Theme, totals: UsageTotals, percent: number): string =>
   `${theme.fg("accent", `${fmt(totals.input)}/${fmt(totals.output)}`)} ` +
   theme.fg(contextPercentColor(percent), `${percent.toFixed(0)}%`);

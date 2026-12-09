@@ -13,7 +13,11 @@ import {
   fmt,
   formatElapsed,
   outputTokens,
+  otherStatuses,
+  parseRouterStatus,
   renderModel,
+  renderModelSlot,
+  renderRouterStatus,
   renderTokenStats,
   resolveModel,
   shortenCwd,
@@ -107,4 +111,51 @@ test("renderModel with and without provider", () => {
 test("renderTokenStats applies percent color", () => {
   assert.equal(renderTokenStats(theme, { input: 1234, output: 567 }, 80), "[accent:1.2k/567] [error:80%]");
   assert.equal(renderTokenStats(theme, { input: 0, output: 0 }, 50), "[accent:0/0] [success:50%]");
+});
+
+test("parseRouterStatus strips the router's own brackets and finds the phase", () => {
+  assert.deepEqual(parseRouterStatus("[🧠 plan · astra]"), { role: "plan", text: "🧠 plan · astra" });
+  assert.deepEqual(parseRouterStatus("[🧐 review 1/2 · cheap]"), {
+    role: "review",
+    text: "🧐 review 1/2 · cheap",
+  });
+  assert.deepEqual(parseRouterStatus("[🦾 work · flash · 2/3 · unverified]"), {
+    role: "work",
+    text: "🦾 work · flash · 2/3 · unverified",
+  });
+  // No emoji, and a label that names no phase: shown, but not coloured by role.
+  assert.deepEqual(parseRouterStatus("[work · flash]"), { role: "work", text: "work · flash" });
+  assert.deepEqual(parseRouterStatus("something else"), { role: null, text: "something else" });
+});
+
+test("renderRouterStatus colours the marker by phase", () => {
+  assert.equal(renderRouterStatus(theme, "[🧠 plan · astra]"), "[accent:◆] [accent:🧠 plan · astra]");
+  assert.equal(renderRouterStatus(theme, "[🦾 work · flash]"), "[success:◆] [success:🦾 work · flash]");
+  assert.equal(renderRouterStatus(theme, "[🧐 review 1/2 · c]"), "[warning:◆] [warning:🧐 review 1/2 · c]");
+  assert.equal(renderRouterStatus(theme, "unknown"), "[dim:◆] [dim:unknown]");
+});
+
+test("the model slot shows the router while it drives and the model afterwards", () => {
+  const model = { id: "gpt", provider: "openai" };
+  // Driving: the phase and its model replace the session model.
+  assert.equal(
+    renderModelSlot(theme, model, "medium", "[🦾 work · flash]"),
+    "[success:◆] [success:🦾 work · flash]",
+  );
+  // Idle: autorouter clears its status, so the model comes back untouched.
+  assert.equal(renderModelSlot(theme, model, "medium", undefined), renderModel(theme, model, "medium"));
+  // An empty label is not a phase.
+  assert.equal(renderModelSlot(theme, model, "medium", "   "), renderModel(theme, model, "medium"));
+});
+
+test("otherStatuses keeps the other extensions and drops the one in the model slot", () => {
+  const entries: [string, string][] = [
+    ["autorouter", "[🦾 work · flash]"],
+    ["mcp", "2 servers"],
+    ["empty", "  "],
+  ];
+  // The router is in the model slot: repeating it here would say it twice.
+  assert.deepEqual(otherStatuses(entries, "autorouter"), ["2 servers"]);
+  assert.deepEqual(otherStatuses([["mcp", "2 servers"]], "autorouter"), ["2 servers"]);
+  assert.deepEqual(otherStatuses([["autorouter", "x"]], "autorouter"), []);
 });

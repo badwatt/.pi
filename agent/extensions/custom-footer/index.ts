@@ -19,7 +19,11 @@ import {
   collectTotals,
   formatElapsed,
   outputTokens,
+  otherStatuses,
+  parseRouterStatus,
   renderModel,
+  renderModelSlot,
+  renderRouterStatus,
   renderTokenStats,
   resolveModel,
   shortenCwd,
@@ -28,6 +32,9 @@ import {
 } from "./format.js";
 
 const RENDER_INTERVAL_MS = 30_000;
+
+/** The key autorouter publishes its label under (`ctx.ui.setStatus`). */
+const ROUTER_STATUS_KEY = "autorouter";
 
 // ── State ──────────────────────────────────────────────────────────────
 
@@ -111,8 +118,12 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
       render(width: number): string[] {
         const model = resolveModel(state.model, ctx.model as ModelRef | null);
         const thinking = state.footer ? pi.getThinkingLevel() : "off";
+        const statuses = data.getExtensionStatuses();
+        const router = statuses.get(ROUTER_STATUS_KEY);
         const segments = [
-          renderModel(theme, model, thinking),
+          // While autorouter drives, the slot answers "who is working now": the
+          // phase and its model, instead of the session model nobody is using.
+          renderModelSlot(theme, model, thinking, router),
           renderTokenStats(theme, state.usageTotals, contextUsagePercent(ctx)),
           theme.fg("dim", `◷ ${formatElapsed(Date.now() - state.sessionStart)}`),
           theme.fg("muted", `⌂ ${shortenCwd(state.cwd || ctx.cwd)}`),
@@ -121,8 +132,9 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         const branch = data.getGitBranch();
         if (branch) segments.push(theme.fg("accent", `⎇ ${branch}`));
 
-        const statuses = data.getExtensionStatuses();
-        if (statuses.size > 0) segments.push(theme.fg("dim", [...statuses.values()].join(" | ")));
+        // The router label is already in the model slot, so it is not repeated.
+        const others = otherStatuses(statuses, ROUTER_STATUS_KEY);
+        if (others.length > 0) segments.push(theme.fg("dim", others.join(" | ")));
 
         if (state.lastTps > 0)
           segments.push(theme.fg("success", `${state.lastTps.toFixed(1)} tok/s`));
