@@ -6,6 +6,7 @@
  */
 
 import type { AutoState } from "./phases.js";
+import { stepsProgress } from "./phases.js";
 
 const SHORT = (id: string): string => id.split("/").pop() ?? id;
 
@@ -36,6 +37,10 @@ export function describeState(state: AutoState): string {
   const worker = state.worker ? `${state.worker.provider}/${state.worker.modelId}` : "(none)";
   const questions = state.maxAskBoss > 0 ? `${state.askedBoss}/${state.maxAskBoss}` : "disabled";
   const skipped = state.reviewSkipped ? " review=skipped(reviewer unavailable)" : "";
+  // Only for a planned task: a direct one has no steps, and `steps=0/0` would be
+  // noise. This is the only place the worker's marks are visible without the log.
+  const { done, total } = stepsProgress(state);
+  const steps = total > 0 ? ` steps=${done}/${total}` : "";
   return `phase=${state.phase} boss=${boss} worker=${worker} rounds=${state.rounds}/${state.maxRounds}` +
-    ` ask_boss=${questions} automatic_reviews=${state.rounds}${skipped}`;
+    ` ask_boss=${questions} automatic_reviews=${state.rounds}${steps}${skipped}`;
 }

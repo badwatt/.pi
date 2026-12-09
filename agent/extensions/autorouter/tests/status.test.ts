@@ -57,3 +57,18 @@ test("a work phase with steps shows how many are done", () => {
   recordDoneSteps(s, "[DONE:2] [DONE:3]");
   assert.equal(statusLabel(s, true), "[🦾 work · worker · 3/3]");
 });
+
+test("the status line reports plan-step progress, and only for a planned task", () => {
+  const s = createState(2);
+  // A direct task has no plan: no counter, not `steps=0/0`.
+  startWork(s, worker);
+  assert.doesNotMatch(describeState(s), /steps=/);
+
+  const planned = createState(2);
+  startPlan(planned, boss);
+  handoffToWork(planned, worker, "1. a\n2. b");
+  assert.match(describeState(planned), / steps=0\/2$/);
+  recordDoneSteps(planned, "[DONE:1]");
+  // This is the only place the worker's marks are visible without the log.
+  assert.match(describeState(planned), / steps=1\/2$/);
+});
