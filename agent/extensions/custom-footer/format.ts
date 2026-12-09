@@ -197,6 +197,12 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
   return out;
 };
 
-export const renderTokenStats = (theme: Theme, totals: UsageTotals, percent: number): string =>
-  `${theme.fg("accent", `${fmt(totals.input)}/${fmt(totals.output)}`)} ` +
+/**
+ * The context segment: the gauge, then the percentage.
+ *
+ * The input/output token counts that used to sit in front of it are gone on
+ * request: the gauge already answers "how full is it", and the counts were the
+ * widest part of the segment for a number nobody read at a glance.
+ */
+export const renderTokenStats = (theme: Theme, percent: number): string =>
   theme.fg(contextPercentColor(percent), `${contextBar(percent)} ${percent.toFixed(0)}%`);

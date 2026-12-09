@@ -124,7 +124,7 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
           // While autorouter drives, the slot answers "who is working now": the
           // phase and its model, instead of the session model nobody is using.
           renderModelSlot(theme, model, thinking, router),
-          renderTokenStats(theme, state.usageTotals, contextUsagePercent(ctx)),
+          renderTokenStats(theme, contextUsagePercent(ctx)),
           theme.fg("dim", `◷ ${formatElapsed(Date.now() - state.sessionStart)}`),
           theme.fg("muted", `⌂ ${shortenCwd(state.cwd || ctx.cwd)}`),
         ];

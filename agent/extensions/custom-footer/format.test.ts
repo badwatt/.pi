@@ -109,12 +109,9 @@ test("renderModel with and without provider", () => {
   assert.equal(renderModel(theme, { id: "gpt" }, "off"), "[muted:◆] [accent:gpt]");
 });
 
-test("renderTokenStats draws the context as a gauge before the percentage", () => {
-  assert.equal(
-    renderTokenStats(theme, { input: 1234, output: 567 }, 80),
-    "[accent:1.2k/567] [error:▰▰▰▰▰▰▱▱ 80%]",
-  );
-  assert.equal(renderTokenStats(theme, { input: 0, output: 0 }, 50), "[accent:0/0] [success:▰▰▰▰▱▱▱▱ 50%]");
+test("renderTokenStats shows the gauge and the percentage, nothing in front", () => {
+  assert.equal(renderTokenStats(theme, 80), "[error:▰▰▰▰▰▰▱▱ 80%]");
+  assert.equal(renderTokenStats(theme, 50), "[success:▰▰▰▰▱▱▱▱ 50%]");
 });
 
 test("contextBar fills in proportion, and never the wrong length", () => {
