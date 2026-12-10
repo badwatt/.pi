@@ -193,9 +193,18 @@ export default async function (pi: ExtensionAPI) {
    * The id stays `ollama-cloud`, so the stored credential is the same one and /login
    * shows a single Ollama entry for chat and decisions together.
    */
-  async function registerMergedProvider(signal?: AbortSignal): Promise<void> {
-    const decisions = await fetchDecisionModels(signal);
+  function registerMergedProvider(decisions = FALLBACK_DECISION_MODELS): void {
+    // The decision model used to live in its own extension under this id. A provider
+    // registered by an extension outlives that extension in the same process — /reload
+    // replaces the extensions but not their registrations — so the old id is dropped
+    // explicitly, or it keeps appearing in every picker after the upgrade.
+    (pi as any).unregisterProvider?.("ollama-cloud-decisions");
     (pi as any).unregisterProvider?.("ollama-cloud");
+    // Nothing below may `await`: pi resolves `ctx.scopedModels` from `enabledModels`
+    // against the catalogue as it stands at session start, and leaving the provider
+    // unregistered across a network call made `ollama-cloud/*` match nothing — the
+    // provider disappeared from the scoped list and from Ctrl+P cycling. The live
+    // decision catalogue arrives later, through `refreshModels` and the follow-up below.
     pi.registerProvider("ollama-cloud", {
       name: "Ollama Cloud",
       baseUrl: `${OLLAMA_BASE}/v1`,
@@ -218,8 +227,21 @@ export default async function (pi: ExtensionAPI) {
     } as never);
   }
 
+  // Registered at load as well as at session_start. `ctx.scopedModels` is resolved from
+  // `enabledModels` against the catalogue as it stands then, and a provider that only
+  // appears in a session_start handler is not in it yet — `ollama-cloud/*` matched
+  // nothing and the provider was absent from the scoped list and Ctrl+P cycling. The
+  // factory call fixes the scoping; the session_start one is what makes the decision
+  // model stick (measured: the override at factory time keeps the built-in's operations).
+  registerMergedProvider();
+
   pi.on("session_start", async (_event: any, ctx: any) => {
-    await registerMergedProvider(ctx?.signal);
+    registerMergedProvider();
+    // The live decision catalogue, once the scoped list has already been resolved: a
+    // second registration is cheap and keeps the network off the critical path.
+    void fetchDecisionModels(ctx?.signal).then((decisions) => {
+      if (decisions.length > FALLBACK_DECISION_MODELS.length) registerMergedProvider(decisions);
+    });
   });
 
   // --- Web Tools Management ---
