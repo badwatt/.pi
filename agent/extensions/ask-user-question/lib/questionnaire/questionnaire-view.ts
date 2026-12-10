@@ -249,22 +249,31 @@ export class QuestionnaireView extends Container implements Focusable {
 			return;
 		}
 
-		if (this.matchesTab(data, false)) {
+		// Tab/Shift-Tab always switch questions; so do the horizontal select bindings,
+		// which is how Ctrl+H/Ctrl+L reach this view when the session maps them to
+		// tui.select.left/right. Asking the bindings instead of hardcoding the keys keeps
+		// the two in step, and leaves Ctrl+H alone while the free-text editor is open —
+		// there it is still delete-backward.
+		if (this.matchesTab(data, false) || this.matches(data, "tui.select.right")) {
 			this.moveFocus(1);
 			return;
 		}
 
-		if (this.matchesTab(data, true)) {
+		if (this.matchesTab(data, true) || this.matches(data, "tui.select.left")) {
 			this.moveFocus(-1);
 			return;
 		}
 
-		if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.ctrl("j"))) {
+		// Only the explicit paging keys scroll the preview. Ctrl+J/Ctrl+K used to be
+		// swallowed here, before the keybinding lookup below — so a user who binds them to
+		// tui.select.down/up (the common vim pairing) pressed Ctrl+J and the preview
+		// scrolled instead of the cursor moving. Preview paging stays on PageUp/PageDown.
+		if (matchesKey(data, Key.pageDown)) {
 			this.scrollPreview(this.previewPageSize());
 			return;
 		}
 
-		if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.ctrl("k"))) {
+		if (matchesKey(data, Key.pageUp)) {
 			this.scrollPreview(-this.previewPageSize());
 			return;
 		}
@@ -503,10 +512,9 @@ export class QuestionnaireView extends Container implements Focusable {
 			const chromeRows = this.wrap(this.renderTabs(), width).length + 2 + this.wrap(this.hint(), width).length;
 			let baseBodyRows = this.wrap(this.accent(question.question), width).length + 1;
 			for (const [optionIndex, option] of question.options.entries()) {
-				const cursor = state.cursor === optionIndex ? this.accent("❯ ") : "  ";
-				const marker = question.multiSelect ? `${state.toggled.has(optionIndex) ? "[x]" : "[ ]"} ` : "";
-				baseBodyRows += this.wrap(`${cursor}${marker}${option.label}`, width).length;
-				baseBodyRows += this.wrap(`    ${this.theme.fg("dim", option.description)}`, width).length;
+				const marker = question.multiSelect ? "● " : "";
+				baseBodyRows += this.wrap(`▌ ${marker}${option.label}`, width).length;
+				baseBodyRows += this.wrap(`│   ${option.description}`, width).length;
 			}
 			const availableRows = Math.max(4, terminalRows - chromeRows - baseBodyRows);
 			maxInlinePreviewRows = Math.min(maxInlinePreviewRows, availableRows);
@@ -514,11 +522,16 @@ export class QuestionnaireView extends Container implements Focusable {
 
 		for (const [optionIndex, option] of question.options.entries()) {
 			const owner: LineOwner = { questionIndex: this.focusedQuestion, rowIndex: optionIndex };
-			const cursor = state.cursor === optionIndex ? this.accent("❯ ") : "  ";
-			const marker = question.multiSelect ? `${state.toggled.has(optionIndex) ? "[x]" : "[ ]"} ` : "";
-			const label = paintHoverable(this.theme, option.label, this.isHovered(owner));
-			push(`${cursor}${marker}${label}`, owner, true);
-			push(`    ${this.theme.fg("dim", option.description)}`, owner);
+			const selected = state.cursor === optionIndex;
+			const marker = question.multiSelect ? `${this.toggleMark(state.toggled.has(optionIndex))}` : "";
+			// The focused label carries the accent and the bold, so the eye lands on one row;
+			// its description loses the dim, because a dim grey under a highlighted label was
+			// the least readable line on screen — it is the explanation of the choice being
+			// considered.
+			const hovered = this.isHovered(owner);
+			const label = paintHoverable(this.theme, selected ? this.accent(option.label) : option.label, hovered);
+			push(`${this.gutter(selected)}${marker}${label}`, owner, true);
+			push(`${this.gutter(false)}  ${selected ? option.description : this.theme.fg("dim", option.description)}`, owner);
 			if (inlinePreview && state.cursor === optionIndex && option.preview !== undefined) {
 				const wrapped = this.wrap(this.theme.fg("dim", option.preview), Math.max(1, width - 4));
 				if (wrapped.length > maxInlinePreviewRows) {
@@ -544,10 +557,14 @@ export class QuestionnaireView extends Container implements Focusable {
 		}
 
 		const customOwner: LineOwner = { questionIndex: this.focusedQuestion, rowIndex: customIndex };
-		const customCursor = state.cursor === customIndex ? this.accent("❯ ") : "  ";
-		const customDone = state.answer?.kind === "custom" ? "✓ " : "";
-		const customLabel = paintHoverable(this.theme, CUSTOM_ROW_LABEL, this.isHovered(customOwner));
-		push(`${customCursor}${customDone}${customLabel}`, customOwner, true);
+		const customSelected = state.cursor === customIndex;
+		const customDone = state.answer?.kind === "custom" ? this.theme.fg("accent", "✓ ") : "";
+		const customLabel = paintHoverable(
+			this.theme,
+			customSelected ? this.accent(CUSTOM_ROW_LABEL) : this.theme.fg("dim", CUSTOM_ROW_LABEL),
+			this.isHovered(customOwner),
+		);
+		push(`${this.gutter(customSelected)}${customDone}${customLabel}`, customOwner, true);
 
 		return { lines, owners, hoverTargets };
 	}
@@ -567,10 +584,21 @@ export class QuestionnaireView extends Container implements Focusable {
 	/** Bottom hint for the active question's interaction model. */
 	private hint(): string {
 		const question = this.questions[this.focusedQuestion];
-		const parts = ["↑↓ move"];
+		// Ctrl+J/Ctrl+K are shown only when the session binds them to movement: the hint is
+		// generated from the live keybindings rather than assumed, so it never advertises a
+		// key that does nothing here.
+		// Two encodings: the legacy control byte, and the Kitty CSI-u sequence a modern
+		// terminal sends instead. Ctrl+H (0x08) and Ctrl+L (0x0c) only survive as themselves
+		// with the Kitty protocol — legacy terminals report them as backspace and clear — so
+		// testing one form would hide the keys exactly where they do work.
+		const any = (binding: "tui.select.up" | "tui.select.down" | "tui.select.left" | "tui.select.right", legacy: string, kitty: string) =>
+			this.matches(legacy, binding) || this.matches(kitty, binding);
+		const ctrlMoves = any("tui.select.down", "\n", "\x1b[106;5u") && any("tui.select.up", "\x0b", "\x1b[107;5u");
+		const ctrlSwitches = any("tui.select.left", "\x08", "\x1b[104;5u") && any("tui.select.right", "\x0c", "\x1b[108;5u");
+		const parts = [ctrlMoves ? "↑↓ or ctrl+j/k move" : "↑↓ move"];
 		if (question?.multiSelect) parts.push("space toggle");
 		if (this.previewScrollable) parts.push("pgup/pgdn scroll");
-		parts.push("enter select", "tab switch", "esc cancel");
+		parts.push("enter select", ctrlSwitches ? "tab or ctrl+h/l switch" : "tab switch", "esc cancel");
 		return this.theme.fg("dim", parts.join(" · "));
 	}
 
@@ -596,6 +624,23 @@ export class QuestionnaireView extends Container implements Focusable {
 
 	private wrap(text: string, width: number): string[] {
 		return [...new Text(text, 0, 0).render(Math.max(1, width))];
+	}
+
+	/**
+	 * The left rail of the option list: solid for the focused row, hairline for the rest.
+	 *
+	 * A cursor glyph alone made the options read as loose lines, and the description under
+	 * each one floated without an owner. One rail column groups label and description per
+	 * option, and the solid/hairline pair says which one has focus without relying on the
+	 * accent colour being visible on every theme.
+	 */
+	private gutter(selected: boolean): string {
+		return selected ? this.theme.fg("accent", "▌ ") : this.theme.fg("dim", "│ ");
+	}
+
+	/** A filled marker for a toggled option, a hairline one for the rest. */
+	private toggleMark(on: boolean): string {
+		return on ? this.theme.fg("accent", "● ") : this.theme.fg("dim", "○ ");
 	}
 
 	private accent(text: string): string {
@@ -779,12 +824,21 @@ export class QuestionnaireView extends Container implements Focusable {
 
 	private matches(
 		data: string,
-		binding: "tui.select.up" | "tui.select.down" | "tui.select.confirm" | "tui.select.cancel",
+		binding:
+			| "tui.select.up"
+			| "tui.select.down"
+			| "tui.select.left"
+			| "tui.select.right"
+			| "tui.select.confirm"
+			| "tui.select.cancel",
 	): boolean {
 		if (this.keybindings?.matches) return this.keybindings.matches(data, binding);
 		const key = binding === "tui.select.up" ? "up"
 			: binding === "tui.select.down" ? "down"
-				: binding === "tui.select.confirm" ? "enter" : "escape";
+			: binding === "tui.select.left" ? "left"
+			: binding === "tui.select.right" ? "right"
+			: binding === "tui.select.confirm" ? "enter"
+			: "escape";
 		return matchesKey(data, key);
 	}
 
