@@ -993,10 +993,22 @@ function isLoopbackUrl(url) {
 		return false;
 	}
 }
+/**
+ * The bearer credential: the environment first, then ~/.agentmemory.
+ *
+ * Upstream returns "" for a non-loopback URL, so a remote server could only be
+ * authenticated through AGENTMEMORY_SECRET in the environment and never through the file
+ * it keeps beside the URL. Vendored change: the file is a fallback wherever the URL
+ * points, because a self-hosted server behind HTTPS is exactly the case that wants one
+ * config file. The environment still wins, AGENTMEMORY_CREDENTIAL_MODE=explicit still
+ * disables every file read, and guardPlaintextBearerAuth still refuses to send the
+ * secret over plaintext HTTP to a remote host — storing it in a file is a choice about
+ * where it lives, not about how it travels.
+ */
 function resolveSecret(url, explicit) {
 	const configured = usableSecret(explicit);
 	if (configured) return configured;
-	if (process.env.AGENTMEMORY_CREDENTIAL_MODE === "explicit" || !isLoopbackUrl(url)) return "";
+	if (process.env.AGENTMEMORY_CREDENTIAL_MODE === "explicit") return "";
 	return envFileSecret() || usableSecret(readAgentmemoryFile("secret"));
 }
 function usesPlaintextBearerAuth(baseUrl, secret) {

@@ -4,9 +4,21 @@ Memory for the agent: recall on every prompt, capture on turn end, and the
 `memory_search` / `memory_save` / `memory_get_lesson` / `memory_health` tools.
 Vendored from `@agentmemory/pi` so its configuration can be edited.
 
-## The one change
+## The changes
 
-The plugin reads its server URL **only** from `AGENTMEMORY_URL` in the environment:
+**The whole connection can live in `~/.agentmemory/.env`.** Upstream read the URL only from
+the environment, and the file only for the secret, and only when the URL was loopback — so
+a remote server needed two environment variables. Now **both** `AGENTMEMORY_URL` and
+`AGENTMEMORY_SECRET` are read from that file, wherever the server is.
+
+Three rules survive on purpose: the environment still wins over the file,
+`AGENTMEMORY_CREDENTIAL_MODE=explicit` still disables every file read, and
+`guardPlaintextBearerAuth` still refuses to send the secret over plaintext HTTP to a
+remote host. Storing the secret in a file is a choice about where it lives, not about how
+it travels — measured: a plaintext remote URL in `.env` makes the extension refuse to load
+rather than leak the bearer token.
+
+The URL half, upstream:
 
 ```js
 const getBaseUrl = () => (process.env.AGENTMEMORY_URL || "http://localhost:3111")…
