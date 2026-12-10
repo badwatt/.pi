@@ -71,6 +71,21 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ---
 
+## Visual answers
+
+Lead with the shape of the answer, then the prose that explains it. Pi renders Mermaid
+(`markdown.mermaid` is on by default), so one `flowchart`, `sequenceDiagram` or
+`stateDiagram` block can replace a paragraph.
+
+- **Diagram** when the answer has flow, state, dependencies, or a lifecycle.
+- **Table** when it compares options, costs, or states.
+- **ASCII box** when a diagram would be heavier than the thing it draws.
+- **Prose** only for the *why* — never restate what the picture already says.
+
+Conditional, not mandatory: a one-line fact or a yes/no answer is not a diagram. A picture
+that adds nothing costs the reader the time it takes to decode it, and a wall of diagrams
+reads as noise the same way a wall of text does.
+
 <!-- lean-ctx-rules -->
 <!-- version: 13 -->
 
