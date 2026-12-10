@@ -47,12 +47,25 @@ question, so whatever a session binds there — arrows, `ctrl+j`/`ctrl+k`,
 selects and `Esc` cancels. The hint line at the bottom names the ctrl keys only when the
 session actually binds them.
 
-`ctrl+h` and `ctrl+l` are handled by the view itself, not only by the keybindings, because
-legacy terminals send `0x08`/`0x0c` and Pi decodes those as backspace and clear before any
-binding lookup. Outside the free-text editor those bytes have no other meaning here, so
-they switch question on any terminal; while the editor is open, `ctrl+h` still deletes
-backward. `ctrl+j`/`ctrl+k` do go through the bindings, since `0x0a`/`0x0b` are ordinary
-bytes a terminal may use for other things.
+`ctrl+h` and `ctrl+l` are handled by the view itself, because a terminal delivers them in
+four different shapes and Pi decodes the legacy ones as backspace and clear before any
+binding lookup:
+
+| Bytes | Where it comes from |
+| --- | --- |
+| `0x08` | legacy BS: most terminals, and kitty in legacy mode |
+| `0x7f` | DEL, after some terminals normalise backspace |
+| `\x1b[104;5u` | Kitty CSI-u |
+| `\x1b[27;5;104~` | xterm modifyOtherKeys |
+
+All four switch question, and the editor branch returns before them, so `ctrl+h` still
+deletes backward while the free-text row is open. `ctrl+j`/`ctrl+k` go through the
+bindings instead, since `0x0a`/`0x0b` are ordinary bytes a terminal may use for other
+things.
+
+If a key still does nothing, set `ASK_USER_QUESTION_KEYLOG=/tmp/keys.log` before starting
+pi: every keystroke the questionnaire receives is appended, escaped, so the exact bytes are
+visible. It is off by default — it sees every key.
 
 ## The list
 

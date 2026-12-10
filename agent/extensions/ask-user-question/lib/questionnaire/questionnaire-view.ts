@@ -11,6 +11,7 @@ import {
 	type KeybindingsManager,
 	type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
+import { appendFileSync } from "node:fs";
 import { NativePointerScope } from "../native-pointer-region.ts";
 import { paintHoverable } from "../shell-hover.ts";
 import { CUSTOM_ROW_LABEL, type QuestionData } from "./schema.ts";
@@ -227,6 +228,18 @@ export class QuestionnaireView extends Container implements Focusable {
 
 	handleInput(data: string): void {
 		if (this.disposed || this.completed || isKeyRelease(data)) return;
+		// Opt-in, because the same report twice means the guess is wrong: with
+		// ASK_USER_QUESTION_KEYLOG set, every keystroke is appended (escaped) to that file, so
+		// "ctrl+h does nothing" becomes a byte string instead of a mystery. Never enabled by
+		// default: this sees every key the questionnaire receives.
+		const keylog = process.env.ASK_USER_QUESTION_KEYLOG;
+		if (keylog) {
+			try {
+				appendFileSync(keylog, `${JSON.stringify(data)}\n`);
+			} catch {
+				// A logger that cannot write must not take the questionnaire down.
+			}
+		}
 
 		if (this.editingQuestion !== undefined) {
 			// Tab still switches questions while editing; the draft is preserved.
@@ -264,19 +277,24 @@ export class QuestionnaireView extends Container implements Focusable {
 			return;
 		}
 
-		// Ctrl+H and Ctrl+L cannot arrive through the keybindings on a terminal without the
-		// Kitty keyboard protocol: it sends 0x08 and 0x0c, which Pi decodes as backspace and
-		// clear before any binding lookup — so "tab or ctrl+h/l" only ever worked on Kitty
-		// terminals. Outside the editor those two bytes have no other meaning here (the
-		// editor branch above returns before this point, so backspace still deletes while
-		// typing), and the Kitty form is accepted too in case Pi passes it through
-		// untranslated.
-		if (data === "\x08" || data === "\x1b[104;5u") {
+		// Ctrl+H and Ctrl+L mean "another question", and a terminal can deliver them in four
+		// shapes. Getting one of them right was not enough: the keybindings alone never see
+		// them, because Pi decodes the legacy bytes as backspace and clear before any binding
+		// lookup, and each terminal family then picks its own encoding for the rest.
+		//
+		//   \x08            legacy BS (most terminals, including kitty in legacy mode)
+		//   \x7f            DEL, what some terminals send after normalising backspace
+		//   \x1b[104;5u     Kitty CSI-u for ctrl+h (108 for ctrl+l)
+		//   \x1b[27;5;104~  xterm modifyOtherKeys
+		//
+		// The editor branch above returns before this point, so backspace still deletes while
+		// the free-text row is open.
+		if (this.isPrevQuestion(data)) {
 			this.moveFocus(-1);
 			return;
 		}
 
-		if (data === "\x0c" || data === "\x1b[108;5u") {
+		if (this.isNextQuestion(data)) {
 			this.moveFocus(1);
 			return;
 		}
@@ -711,6 +729,20 @@ export class QuestionnaireView extends Container implements Focusable {
 		if (!question || !state) return undefined;
 		if (state.cursor < 0 || state.cursor >= question.options.length) return undefined;
 		return question.options[state.cursor]?.preview;
+	}
+
+	/** Ctrl+H in any shape a terminal sends it. */
+	private isPrevQuestion(data: string): boolean {
+		if (matchesKey(data, "ctrl+h")) return true;
+		if (data === "\x08" || data === "\x7f") return true;
+		return /^\x1b\[(?:104;5u|27;5;104~|104;5:\d+u|27;5;104;\d+~)$/.test(data);
+	}
+
+	/** Ctrl+L in any shape a terminal sends it. */
+	private isNextQuestion(data: string): boolean {
+		if (matchesKey(data, "ctrl+l")) return true;
+		if (data === "\x0c") return true;
+		return /^\x1b\[(?:108;5u|27;5;108~|108;5:\d+u|27;5;108;\d+~)$/.test(data);
 	}
 
 	private moveFocus(delta: number): void {

@@ -166,6 +166,29 @@ test("the editor keeps ctrl+h as delete-backward", () => {
   assert.equal(view.activeQuestion, before, "ctrl+h must not switch question while editing");
 });
 
+test("ctrl+h and ctrl+l work in every encoding a terminal uses", () => {
+  // Each of these is what some terminal sends for the same key. Getting one right was
+  // how the report came back: it worked in the pty probe and not in the real terminal.
+  const encodings: Array<[string, string]> = [
+    ["legacy BS", "\x08"],
+    ["legacy DEL", "\x7f"],
+    ["kitty CSI-u", "\x1b[104;5u"],
+    ["xterm modifyOtherKeys", "\x1b[27;5;104~"],
+  ];
+  for (const [label, previous] of encodings) {
+    const view = new QuestionnaireView({
+      questions: questions as never,
+      theme: theme as never,
+      keybindings: bindings({}) as never,
+      rows: 30,
+    });
+    view.handleInput("\x1b[108;5u");
+    assert.equal(view.activeQuestion, 1, `next question with kitty form (${label} case)`);
+    view.handleInput(previous);
+    assert.equal(view.activeQuestion, 0, `previous question via ${label}`);
+  }
+});
+
 test("ctrl+j is never read as preview paging", () => {
   // The regression: ctrl+j scrolled the preview before the bindings were consulted, so a
   // session that bound it to movement saw the wrong thing happen.
