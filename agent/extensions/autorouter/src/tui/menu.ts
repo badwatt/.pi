@@ -166,15 +166,15 @@ export class ConfigMenu extends Container implements Focusable {
       this.handlePickerInput(data);
       return;
     }
-    // Esc (or the configured cancel key) goes back one level; only the top
-    // level leaves the menu. Closing from inside a section is what made Esc
-    // look broken.
+    // Esc (or the configured cancel key) goes back one level and no further: the menu
+    // is left only on purpose, through Save or Discard. Closing it on Esc made an
+    // accidental keystroke silently throw away a whole configuration session, and the
+    // menu is a form — a form is not dismissed with the same key that backs out of a
+    // field.
     if (this.isCancel(data)) {
       if (this.focus === "items") {
         this.focus = "sections";
         this.rebuild();
-      } else {
-        this.onCancel();
       }
       return;
     }
@@ -456,7 +456,7 @@ export class ConfigMenu extends Container implements Focusable {
         this.addChild(new Text(i === this.sectionIndex ? this.theme.accent(text) : text, 0, 0));
       }
       this.addChild(new Spacer(1));
-      this.addChild(new Text(this.theme.muted("j/k move · l or Enter open · Esc cancel"), 0, 0));
+      this.addChild(new Text(this.theme.muted("j/k move · l or Enter open · Esc back · leave via Save or Discard"), 0, 0));
       return;
     }
 

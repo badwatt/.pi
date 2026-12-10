@@ -123,7 +123,7 @@ The reviewer section starts empty and adding the first model is what creates the
 | `d` | delete the selected chain entry |
 | `e` | cycle selected chain entry's effort through inherit and catalog-supported levels |
 | `J` / `K` | move the selected entry down / up (priority follows position) |
-| `Esc` | back one level; at the section list it closes without writing |
+| `Esc` | back one level, submenu to section list. It never leaves the menu: choose **Save & exit** or **Discard & exit**, so an accidental keystroke cannot throw the session's edits away |
 
 In the model picker, ordinary letters—including `h/j/k/l`—type into the filter; use the arrow keys to move through results, Enter to add, Backspace to edit the filter, and Esc to return. Routing values can still be adjusted with Enter and the existing decrement key.
 
