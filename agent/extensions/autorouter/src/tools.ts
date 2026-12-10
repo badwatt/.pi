@@ -142,7 +142,10 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
       markAnswered(deps.state);
       deps.log(`boss answered without code (${params?.reason ?? "no reason"})`);
       return {
-        content: [{ type: "text", text: "Noted: no code change needed. Your answer above is final." }],
+        // The tool is a tool call, so pi always makes one more request with this
+        // result. A model that takes that as an invitation repeats the answer and the
+        // user sees it twice, so the result says plainly that the turn is closed.
+        content: [{ type: "text", text: "Recorded. The answer above is final — do not repeat it; this turn is closed." }],
       };
     },
   } as never);

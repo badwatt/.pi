@@ -180,13 +180,14 @@ unverified. Round ${state.rounds} of ${state.maxRounds}.`;
 
 const ANSWER_RULES = `## Role: BOSS (answer)
 
-Nothing has to be executed this turn: the user asked something, and the answer is the deliverable.
-Read what you need with read/grep/find/ls, then reply in plain text — or call \`${ANSWER_TOOL}\` with a
-short \`reason\` once you have answered.
+Nothing has to be executed: the answer is the deliverable. Read what you need with
+read/grep/find/ls, then reply in plain text — or call \`${ANSWER_TOOL}\` with a short \`reason\`
+once you have answered.
 
-Do not call \`${HANDOFF_TOOL}\`: there is no work to hand over, and a worker given this turn would
-act on something nobody asked it to do. Do not call \`${ASK_TOOL}\` unless you genuinely cannot
-answer without a fact only the user has.`;
+Do not call \`${HANDOFF_TOOL}\` (no work to hand over) and do not call \`${ASK_TOOL}\` unless
+only the user holds a fact you need.
+
+After \`${ANSWER_TOOL}\`, stop: repeating the answer prints it twice.`;
 
 /**
  * The instruction block for the phase that is about to run, or undefined when
