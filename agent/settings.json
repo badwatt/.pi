@@ -40,8 +40,6 @@
     "opencode-go/*"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.55.13",
-    "{\"source\":\"npm:pi-ollama-cloud\",\"scope\":\"user\"}": "0.13.1",
-    "{\"source\":\"npm:@hk_net/pi-usage-bars\",\"scope\":\"user\"}": "0.8.0"
+    "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.55.13"
   }
 }
