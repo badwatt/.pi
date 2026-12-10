@@ -41,6 +41,27 @@ Config files: `agent/settings.json`, `agent/keybindings.json`, `agent/mcp.json`,
 - **2-space indent**, no trailing commas
 - **Validate JSON** after edits — broken config kills Pi startup
 
+## Caches and state
+
+**A cache never lives in the agent directory.** `agent/` holds configuration and session
+data — the things a user reads, edits, and backs up. Disposable files there get committed
+by accident, mixed into backups, and leave an empty `agent/cache/` behind after any cleanup.
+
+Every extension keeps its cache in `~/.cache/.pi/<extension>/`, with `$XDG_CACHE_HOME`
+honoured when set:
+
+```ts
+const CACHE_HOME = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+export const CACHE_PATH = join(CACHE_HOME, ".pi", "autorouter", "config.json");
+```
+
+- The directory name is the extension's own (`autorouter`, `ollama-cloud`), so two
+extensions can never collide.
+- Give the path an environment override (`PI_<EXT>_CACHE_PATH`) only where a user might
+reasonably relocate it; a cache that cannot be moved is not a problem worth a flag.
+- Anything the user must keep — configuration, credentials, saved choices — stays in
+`agent/`. `getAgentDir()` is for that, not for caches.
+
 ## Extensions, skills, and agents
 
 Extension detection:

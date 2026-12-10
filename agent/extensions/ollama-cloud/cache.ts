@@ -1,11 +1,20 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { homedir } from "node:os";
 import { envInt } from "./utils.js";
 
+/**
+ * Cache root: `$XDG_CACHE_HOME` when set, else the conventional `~/.cache`.
+ *
+ * The agent directory holds configuration and session data, not caches: a `cache/`
+ * folder there mixed disposable files with the things a user backs up. Every extension
+ * keeps its cache under `~/.cache/.pi/<extension>` now.
+ */
+const CACHE_HOME = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+
 export const CACHE_PATH =
-  process.env.PI_OLLAMA_SEARCH_CACHE_PATH ?? join(getAgentDir(), "cache", "pi-ollama-cloud", "cache.json");
+  process.env.PI_OLLAMA_SEARCH_CACHE_PATH ?? join(CACHE_HOME, ".pi", "ollama-cloud", "cache.json");
 export const CACHE_TTL_MS = envInt("PI_OLLAMA_SEARCH_TTL_HOURS", 24) * 60 * 60 * 1000;
 export const FAIL_TTL_MS = envInt("PI_OLLAMA_SEARCH_FAIL_TTL_MINUTES", 15) * 60 * 1000;
 /** Max entries per map (searches/pages); oldest-ts entries are evicted beyond this. */
