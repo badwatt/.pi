@@ -264,6 +264,23 @@ export class QuestionnaireView extends Container implements Focusable {
 			return;
 		}
 
+		// Ctrl+H and Ctrl+L cannot arrive through the keybindings on a terminal without the
+		// Kitty keyboard protocol: it sends 0x08 and 0x0c, which Pi decodes as backspace and
+		// clear before any binding lookup — so "tab or ctrl+h/l" only ever worked on Kitty
+		// terminals. Outside the editor those two bytes have no other meaning here (the
+		// editor branch above returns before this point, so backspace still deletes while
+		// typing), and the Kitty form is accepted too in case Pi passes it through
+		// untranslated.
+		if (data === "\x08" || data === "\x1b[104;5u") {
+			this.moveFocus(-1);
+			return;
+		}
+
+		if (data === "\x0c" || data === "\x1b[108;5u") {
+			this.moveFocus(1);
+			return;
+		}
+
 		// Only the explicit paging keys scroll the preview. Ctrl+J/Ctrl+K used to be
 		// swallowed here, before the keybinding lookup below — so a user who binds them to
 		// tui.select.down/up (the common vim pairing) pressed Ctrl+J and the preview
@@ -597,14 +614,15 @@ export class QuestionnaireView extends Container implements Focusable {
 		// Ctrl+J/Ctrl+K are shown only when the session binds them to movement: the hint is
 		// generated from the live keybindings rather than assumed, so it never advertises a
 		// key that does nothing here.
-		// Two encodings: the legacy control byte, and the Kitty CSI-u sequence a modern
-		// terminal sends instead. Ctrl+H (0x08) and Ctrl+L (0x0c) only survive as themselves
-		// with the Kitty protocol — legacy terminals report them as backspace and clear — so
-		// testing one form would hide the keys exactly where they do work.
-		const any = (binding: "tui.select.up" | "tui.select.down" | "tui.select.left" | "tui.select.right", legacy: string, kitty: string) =>
-			this.matches(legacy, binding) || this.matches(kitty, binding);
-		const ctrlMoves = any("tui.select.down", "\n", "\x1b[106;5u") && any("tui.select.up", "\x0b", "\x1b[107;5u");
-		const ctrlSwitches = any("tui.select.left", "\x08", "\x1b[104;5u") && any("tui.select.right", "\x0c", "\x1b[108;5u");
+		// Ctrl+J/Ctrl+K are only advertised when the session binds them: unlike Ctrl+H/Ctrl+L,
+		// the view does not handle those bytes itself, because 0x0a/0x0b are ordinary
+		// newline/vtab bytes a terminal may use for other things.
+		const ctrlMoves =
+			(this.matches("\n", "tui.select.down") || this.matches("\x1b[106;5u", "tui.select.down")) &&
+			(this.matches("\x0b", "tui.select.up") || this.matches("\x1b[107;5u", "tui.select.up"));
+		// Ctrl+H/Ctrl+L are handled by the view itself now (see the raw bytes below), so they
+		// work whether or not the session binds them.
+		const ctrlSwitches = true;
 		const parts = [ctrlMoves ? "↑↓ or ctrl+j/k move" : "↑↓ move"];
 		if (question?.multiSelect) parts.push("space toggle");
 		if (this.previewScrollable) parts.push("pgup/pgdn scroll");

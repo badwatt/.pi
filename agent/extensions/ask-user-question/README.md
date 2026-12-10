@@ -47,9 +47,12 @@ question, so whatever a session binds there — arrows, `ctrl+j`/`ctrl+k`,
 selects and `Esc` cancels. The hint line at the bottom names the ctrl keys only when the
 session actually binds them.
 
-`ctrl+h` and `ctrl+l` need a terminal that distinguishes them: legacy control bytes
-`0x08`/`0x0c` are reported as backspace and clear, so they only arrive as themselves
-under the Kitty keyboard protocol.
+`ctrl+h` and `ctrl+l` are handled by the view itself, not only by the keybindings, because
+legacy terminals send `0x08`/`0x0c` and Pi decodes those as backspace and clear before any
+binding lookup. Outside the free-text editor those bytes have no other meaning here, so
+they switch question on any terminal; while the editor is open, `ctrl+h` still deletes
+backward. `ctrl+j`/`ctrl+k` do go through the bindings, since `0x0a`/`0x0b` are ordinary
+bytes a terminal may use for other things.
 
 ## The list
 

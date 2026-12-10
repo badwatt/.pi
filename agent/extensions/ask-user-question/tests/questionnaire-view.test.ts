@@ -137,6 +137,35 @@ test("the list uses colour by role, not one hue", () => {
   }
 });
 
+test("ctrl+h and ctrl+l switch question even with no bindings for them", () => {
+  // A terminal without the Kitty protocol sends 0x08/0x0c, and Pi decodes those as
+  // backspace and clear before any keybinding lookup — so relying on the bindings alone
+  // meant the keys only ever worked on Kitty terminals.
+  const view = new QuestionnaireView({
+    questions: questions as never,
+    theme: theme as never,
+    keybindings: bindings({}) as never,
+    rows: 30,
+  });
+  view.handleInput("\x0c");
+  assert.equal(view.activeQuestion, 1);
+  view.handleInput("\x08");
+  assert.equal(view.activeQuestion, 0);
+});
+
+test("the editor keeps ctrl+h as delete-backward", () => {
+  // The raw-byte fallback must not swallow backspace while the free-text row is open.
+  const view = make();
+  view.handleInput("\n");
+  view.handleInput("\n");
+  view.handleInput("\n");          // the "Type something." row
+  view.handleInput("\r");          // open the editor
+  const before = view.activeQuestion;
+  view.handleInput("ab");
+  view.handleInput("\x08");
+  assert.equal(view.activeQuestion, before, "ctrl+h must not switch question while editing");
+});
+
 test("ctrl+j is never read as preview paging", () => {
   // The regression: ctrl+j scrolled the preview before the bindings were consulted, so a
   // session that bound it to movement saw the wrong thing happen.
