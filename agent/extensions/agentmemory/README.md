@@ -41,7 +41,7 @@ daemon: the extension requested `/agentmemory/health` there.
 | --- | --- |
 | `index.ts` | thin entry: re-exports the bundle, because pi discovers `agent/extensions/<name>/index.ts` |
 | `agentmemory.mjs` | `dist/index.mjs` from the published package, patched in `getBaseUrl` only |
-| `skills/` | the package's skills, copied so nothing is lost; pi discovers skills from `~/.agents/skills`, so symlink them there if you want them listed |
+| `skills/` | the package's skills. pi discovers skills from `~/.agents/skills`, not from an extension directory, so vendoring took all 17 of them out of the skill list — each one is symlinked into `~/.agents/skills` so the vendored copy stays the single source |
 | `LICENSE` | Apache-2.0, from the package |
 
 `typebox` is a bare import in the bundle and resolves from an extension directory —
