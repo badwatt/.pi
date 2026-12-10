@@ -200,10 +200,24 @@ test("the memory mark is its emoji, and the colour is the state", () => {
   // says once, and took more room than every other status together.
   assert.equal(memoryMark(theme, "🧠 agentmemory"), "[accent:🧠]");
   assert.equal(memoryMark(theme, "🧠 agentmemory off"), "[dim:🧠]");
-  // A marker-only value is left alone, and nothing published draws nothing.
+  // A marker-only value is left alone, and a plugin that is not installed draws nothing.
   assert.equal(memoryMark(theme, "🧠"), "[accent:🧠]");
   assert.equal(memoryMark(theme, undefined), "");
   assert.equal(memoryMark(theme, "   "), "");
+  // Loaded but silent: the plugin reports health once at session start and says nothing
+  // when its daemon is unreachable, so drawing nothing made "off" look like "absent".
+  assert.equal(memoryMark(theme, undefined, true), "[dim:🧠]");
+  assert.equal(memoryMark(theme, "   ", true), "[dim:🧠]");
+  // When it does publish, the published state wins over the fallback.
+  assert.equal(memoryMark(theme, "🧠 agentmemory", true), "[accent:🧠]");
+});
+
+test("the top row keeps drawing for a loaded-but-silent memory plugin", () => {
+  const silent = renderTopBar(theme, { memoryInstalled: true, usages: [] }, 20);
+  // Padding is measured on the plain text, and the fake theme's markers are not ANSI, so
+  // the assertion stays on the shape: the mark, then spaces and nothing else.
+  assert.match(silent, /^\[dim:🧠\] +$/);
+  assert.equal(renderTopBar(theme, { memoryInstalled: false, usages: [] }, 20).trim(), "");
 });
 
 test("the top bar takes only the usage statuses it owns", () => {

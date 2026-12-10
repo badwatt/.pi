@@ -60,6 +60,8 @@ type FooterState = {
   topMemory: string | undefined;
   /** Usage statuses, in `USAGE_STATUS_KEYS` order, for the widget's right side. */
   topUsages: string[];
+  /** Whether the memory plugin is loaded, so a silent one still draws a dim mark. */
+  memoryInstalled: boolean;
 };
 const state: FooterState = {
   model: null,
@@ -75,6 +77,7 @@ const state: FooterState = {
   topSnapshot: "\u0000",
   topMemory: undefined,
   topUsages: [],
+  memoryInstalled: false,
 };
 const requestRender = (): void => state.footer?.tui.requestRender();
 const resetTimings = (): void => {
@@ -114,6 +117,9 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
   state.cwd = ctx.cwd;
   state.model = (ctx.model as ModelRef | null) ?? null;
+  // The memory plugin publishes its health once at session start and stays silent when
+  // its daemon is unreachable. Its tools are the only sign it is loaded at all.
+  state.memoryInstalled = (pi.getAllTools?.() ?? []).some((tool: any) => tool?.name === "memory_search");
   ctx.ui.setFooter((tui, theme, data) => {
     const unsubscribe = data.onBranchChange(() => tui.requestRender());
     const timer = setInterval(() => tui.requestRender(), RENDER_INTERVAL_MS);
@@ -277,12 +283,16 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
     (_tui, theme) => {
       state.usageTui = _tui as { requestRender?: () => void };
       const renderRow = (width: number): string[] => {
-        const hasBar = state.topUsages.length > 0 || Boolean(state.topMemory);
+        const hasBar = state.topUsages.length > 0 || Boolean(state.topMemory) || state.memoryInstalled;
         const bar = hasBar
           ? [truncateToWidth(
               renderTopBar(
                 theme,
-                { ...(state.topMemory ? { memory: state.topMemory } : {}), usages: state.topUsages },
+                {
+                  ...(state.topMemory ? { memory: state.topMemory } : {}),
+                  memoryInstalled: state.memoryInstalled,
+                  usages: state.topUsages,
+                },
                 width,
               ),
               width,

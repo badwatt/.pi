@@ -182,11 +182,14 @@ export interface StatusSegment {
  * room than every other status put together. Empty when the plugin publishes
  * nothing, so the bar simply starts with the usages.
  */
-export const memoryMark = (theme: Theme, value: string | undefined): string => {
+export const memoryMark = (theme: Theme, value: string | undefined, installed = false): string => {
   const text = value?.trim();
-  if (!text) return "";
+  // A loaded plugin that publishes nothing is the daemon-less case: it reports health
+  // once at session start and stays silent when it cannot reach the server, so drawing
+  // nothing made an installed-but-off memory look like no memory at all.
+  if (!text) return installed ? theme.fg("dim", "🧠") : "";
   const marker = text.split(/\s+/)[0] ?? "";
-  if (!marker) return "";
+  if (!marker) return installed ? theme.fg("dim", "🧠") : "";
   return theme.fg(/\boff\b/i.test(text) ? "dim" : "accent", marker);
 };
 
@@ -266,13 +269,12 @@ export const plainWidth = (text: string): number => text.replace(/\x1b\[[0-9;]*m
  */
 export const renderTopBar = (
   theme: Theme,
-  parts: { memory?: string; usages: string[] },
+  parts: { memory?: string; memoryInstalled?: boolean; usages: string[] },
   width: number,
 ): string => {
-  const memory = memoryMark(theme, parts.memory);
+  const memory = memoryMark(theme, parts.memory, parts.memoryInstalled === true);
   const usages = parts.usages.join(theme.fg("dim", "  "));
-  const leftWidth = parts.memory ? plainWidth(memory) : 0;
-  return memory + " ".repeat(barGap(leftWidth, plainWidth(usages), width)) + usages;
+  return memory + " ".repeat(barGap(plainWidth(memory), plainWidth(usages), width)) + usages;
 };
 
 /**
