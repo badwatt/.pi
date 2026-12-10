@@ -39,7 +39,7 @@ gauges ending at the right edge, with Pi's frame and the footer unchanged below.
 
 | Side | Content |
 | --- | --- |
-| Left | The `🧠` mark from **agentmemory**, **accent** while the daemon answers and **dim** while it does not. The plugin publishes `🧠 agentmemory` / `🧠 agentmemory off`; the word said in eight characters what the colour says in one. Whether the emoji renders in colour or monochrome belongs to the terminal and its font, so `dim` reads as "off" in most setups. **A loaded plugin that publishes nothing still draws the dim mark**: it reports health once at session start and stays silent when its daemon is unreachable, so drawing nothing made an off memory look like no memory at all. With the plugin absent, nothing is drawn |
+| Left | The `🧠` mark from **agentmemory**, in **accent**, and only while memory actually works. The plugin publishes `🧠 agentmemory` when its daemon answers and `🧠 agentmemory off` when it does not; the mark is drawn for the first and hidden for the second, so its presence answers "is memory on?" without the reader decoding a colour. A dim mark for `off` was tried first and dropped: on a terminal with a colour emoji font it looks exactly like the healthy one, and a loaded plugin that says nothing at all draws nothing either |
 | Right | The usage gauges the vendored usage-bars publishes, under `@hk_net/pi-usage-bars`, against the right edge, keeping its own colours. `ollama-usage` (**pi-ollama-cloud**'s own bar) is **ignored on purpose**: usage-bars draws the Ollama Cloud gauges now, so re-enabling that plugin's `usageStatus` would otherwise put a second Ollama set on screen. Ignored means nowhere — the footer skips it too |
 
 The gap is computed with the ANSI escapes stripped. Measuring `String.length` on

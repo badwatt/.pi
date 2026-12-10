@@ -182,15 +182,15 @@ export interface StatusSegment {
  * room than every other status put together. Empty when the plugin publishes
  * nothing, so the bar simply starts with the usages.
  */
-export const memoryMark = (theme: Theme, value: string | undefined, installed = false): string => {
+export const memoryMark = (theme: Theme, value: string | undefined): string => {
   const text = value?.trim();
-  // A loaded plugin that publishes nothing is the daemon-less case: it reports health
-  // once at session start and stays silent when it cannot reach the server, so drawing
-  // nothing made an installed-but-off memory look like no memory at all.
-  if (!text) return installed ? theme.fg("dim", "🧠") : "";
+  if (!text) return "";
+  // Published `🧠 agentmemory off` means the plugin is there but its daemon is not.
+  // A dim mark for that was indistinguishable from the healthy one on a terminal with a
+  // colour emoji font, so the mark now appears only when memory actually works.
+  if (/\boff\b/i.test(text)) return "";
   const marker = text.split(/\s+/)[0] ?? "";
-  if (!marker) return installed ? theme.fg("dim", "🧠") : "";
-  return theme.fg(/\boff\b/i.test(text) ? "dim" : "accent", marker);
+  return marker ? theme.fg("accent", marker) : "";
 };
 
 export const otherStatuses = (entries: Iterable<[string, string]>, skip: string): StatusSegment[] => {
@@ -269,10 +269,10 @@ export const plainWidth = (text: string): number => text.replace(/\x1b\[[0-9;]*m
  */
 export const renderTopBar = (
   theme: Theme,
-  parts: { memory?: string; memoryInstalled?: boolean; usages: string[] },
+  parts: { memory?: string; usages: string[] },
   width: number,
 ): string => {
-  const memory = memoryMark(theme, parts.memory, parts.memoryInstalled === true);
+  const memory = memoryMark(theme, parts.memory);
   const usages = parts.usages.join(theme.fg("dim", "  "));
   return memory + " ".repeat(barGap(plainWidth(memory), plainWidth(usages), width)) + usages;
 };
