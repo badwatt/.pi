@@ -1,0 +1,70 @@
+# ollama-cloud
+
+Ollama Cloud for Chat and for decisions, from one extension and one credential: the chat
+catalog, the Clef decision model, the usage bar, and the `ollama_web_search` /
+`ollama_web_fetch` tools.
+
+Vendored from `pi-ollama-cloud` (MIT, LICENSE included) and merged with the former
+`ollama-clef` extension, so `/login` lists **one** Ollama entry instead of two.
+
+## Why the merge needed care
+
+`ollama-cloud` is a **built-in** provider in pi. Three things were measured, and all
+three had to line up before a decision model and the chat models could share one id:
+
+| Attempt | Result |
+| --- | --- |
+| Classifier model inside the normal `registerProvider("ollama-cloud", …)` | dropped — the override path keeps the operations the built-in knows |
+| A second `registerProvider` with the same id, classifier only | ignored — one registration per id, the second is lost |
+| `unregisterProvider` + `registerProvider` at factory time | coalesced into the same override, still no classifier |
+| `unregisterProvider` + `registerProvider` from `session_start` | **works**: chat and decision models under `ollama-cloud` |
+
+The last line is what this extension does. The id stays `ollama-cloud`, so the stored
+credential is unchanged — measured: `{configured: true, source: "environment"}` after
+the re-registration, and `glm-5.4` still resolves.
+
+## Decision models are a catalogue, not one id
+
+`clef:27b` is not hardcoded. `models.ts` owns the family list that keeps decision models
+out of the chat catalog (`EXCLUDED_CHAT_MODEL_FAMILIES`, today `clef` and `clef-flash`),
+and `isDecisionModel` is the same list read the other way. `fetchDecisionModels` asks
+`/v1/models` which of those families exist and builds a classifier model for each, so a
+model Ollama ships tomorrow appears with **one addition to that family list** and nothing
+else.
+
+The family set is the single switch:
+
+```ts
+// models.ts
+export const EXCLUDED_CHAT_MODEL_FAMILIES = new Set(["clef", "clef-flash"]);
+```
+
+Offline, or when the catalog cannot be read, a fallback keeps `clef:27b` working.
+
+## Registration and refresh
+
+`registerMergedProvider()` runs on `session_start`: it unregisters the built-in and
+registers our own provider with the chat catalog plus every decision model.
+`refreshModels` returns the live chat catalog **and re-appends the decision models**,
+because a refresh replaces the list wholesale — without that, Clef disappeared the first
+time the catalog refreshed.
+
+There is deliberately no provider-level `api`: it would apply to every model, including
+the decision models, whose implementation is keyed by their own api id
+(`ollama-system-one` → `.classifiers`).
+
+## Files
+
+| File | Origin |
+| --- | --- |
+| `index.ts` | `pi-ollama-cloud`'s `index.ts` + the Clef classifier, merged into one registration |
+| `models.ts`, `models.generated.ts`, `limits/pricing/reasoning.generated.ts` | copied; `isDecisionModel`/modelFamily added |
+| `usage.ts`, `config.ts`, `cache.ts`, `utils.ts`, `web-tools.ts`, `thinking-levels.ts` | copied unchanged |
+| `LICENSE` | MIT, from the package |
+
+Sibling imports use `./x.js` (this repo's convention; pi's bundler maps them to the
+`.ts` source).
+
+The former `agent/extensions/ollama-clef` is gone: its classifier lives here now, and
+`ollama-cloud-decisions` no longer exists as a provider id — chains that named it must use
+`ollama-cloud/clef:27b`.

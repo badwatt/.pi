@@ -17,8 +17,7 @@
   "packages": [
     "npm:@narumitw/pi-goal",
     "npm:@pi-archimedes/sudo",
-    "npm:pi-lean-ctx",
-    "npm:pi-ollama-cloud"
+    "npm:pi-lean-ctx"
   ],
   "extensionSettings": {
     "notifications": true,
