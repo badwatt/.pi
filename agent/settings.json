@@ -15,7 +15,6 @@
     "showTerminalProgress": true
   },
   "packages": [
-    "npm:@agentmemory/pi",
     "npm:@narumitw/pi-goal",
     "npm:@pi-archimedes/sudo",
     "npm:pi-lean-ctx",
