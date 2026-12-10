@@ -1,7 +1,7 @@
 {
   "lastChangelogVersion": "1.9.0",
   "defaultProvider": "ollama-cloud",
-  "defaultModel": "deepseek-v4.1-flash:1017",
+  "defaultModel": "deepseek-v4.1-flash",
   "theme": "catppuccin-mocha",
   "npmCommand": [
     "pnpm"
