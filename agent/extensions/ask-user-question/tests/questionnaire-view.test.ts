@@ -89,6 +89,54 @@ test("ctrl+h and ctrl+l switch questions, in both encodings", () => {
   assert.equal(legacy.activeQuestion, 0);
 });
 
+/** A theme that records every colour it is asked for, so the palette can be asserted. */
+const recording = () => {
+  const used: string[] = [];
+  return {
+    used,
+    theme: {
+      fg: (color: string, text: string) => {
+        used.push(color);
+        return text;
+      },
+      bold: (text: string) => text,
+    },
+  };
+};
+
+test("the list uses colour by role, not one hue", () => {
+  const { used, theme: rec } = recording();
+  const questions = [
+    {
+      question: "Pick some",
+      header: "Pick",
+      multiSelect: true,
+      options: [
+        { label: "one", description: "first" },
+        { label: "two", description: "second" },
+      ],
+    },
+    { question: "And this?", header: "And", options: [{ label: "a", description: "x" }, { label: "b", description: "y" }] },
+  ];
+  const view = new QuestionnaireView({
+    questions: questions as never,
+    theme: rec as never,
+    keybindings: bindings(USER_MAP) as never,
+    rows: 30,
+  });
+  view.handleInput(" ");          // toggle the focused row: a settled mark
+  view.handleInput("\n");         // move down: one accent rail, one quiet rail
+  view.render(100);
+
+  const distinct = [...new Set(used)];
+  // The regression this guards is real: the whole list used to be accent, and a wall of
+  // one blue made the rows hard to tell apart at a glance.
+  assert.ok(distinct.length >= 5, `expected at least 5 colour tokens, got ${JSON.stringify(distinct)}`);
+  for (const token of ["accent", "success", "dim", "muted", "borderMuted"]) {
+    assert.ok(distinct.includes(token), `expected ${token} to be used, got ${JSON.stringify(distinct)}`);
+  }
+});
+
 test("ctrl+j is never read as preview paging", () => {
   // The regression: ctrl+j scrolled the preview before the bindings were consulted, so a
   // session that bound it to movement saw the wrong thing happen.

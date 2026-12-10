@@ -463,12 +463,15 @@ export class QuestionnaireView extends Container implements Focusable {
 		const progress = this.theme.fg("dim", `[${this.focusedQuestion + 1}/${total}]`);
 		const chips = this.questions.map((question, index) => {
 			const answered = this.states[index]?.answer !== undefined;
-			const label = `${answered ? "✓ " : ""}${question.header}`;
-			return index === this.focusedQuestion
-				? this.accent(`▸ ${label}`)
-				: this.theme.fg("muted", `  ${label}`);
+			// Three states, three colours: where you are, what is settled, what is left.
+			const label = answered ? `${this.ok("✓")} ${question.header}` : question.header;
+			if (index === this.focusedQuestion) return this.accent(`▸ ${label}`);
+			return answered
+				? `  ${this.ok(label)}`
+				: `  ${this.theme.fg("muted", label)}`;
 		});
-		return `${progress}  ${chips.join("   ")}`;
+		const separator = this.theme.fg("borderMuted", " · ");
+		return `${progress}${separator}${chips.join(separator)}`;
 	}
 
 	/** Body for the active question only. */
@@ -529,11 +532,16 @@ export class QuestionnaireView extends Container implements Focusable {
 			// the least readable line on screen — it is the explanation of the choice being
 			// considered.
 			const hovered = this.isHovered(owner);
-			const label = paintHoverable(this.theme, selected ? this.accent(option.label) : option.label, hovered);
+			const answered = state.answer?.kind === "option" && state.answer.answer === option.label;
+			const plain = answered ? this.ok(option.label) : selected ? this.accent(option.label) : this.theme.fg("text", option.label);
+			const label = paintHoverable(this.theme, plain, hovered);
 			push(`${this.gutter(selected)}${marker}${label}`, owner, true);
-			push(`${this.gutter(false)}  ${selected ? option.description : this.theme.fg("dim", option.description)}`, owner);
+			push(
+				`${this.gutter(false)}  ${selected ? this.theme.fg("text", option.description) : this.weak(option.description)}`,
+				owner,
+			);
 			if (inlinePreview && state.cursor === optionIndex && option.preview !== undefined) {
-				const wrapped = this.wrap(this.theme.fg("dim", option.preview), Math.max(1, width - 4));
+				const wrapped = this.wrap(this.theme.fg("muted", option.preview), Math.max(1, width - 4));
 				if (wrapped.length > maxInlinePreviewRows) {
 					this.previewScrollable = true;
 					const contentRows = Math.max(1, maxInlinePreviewRows - 1);
@@ -544,7 +552,7 @@ export class QuestionnaireView extends Container implements Focusable {
 					for (const line of slice) push(`    ${line}`, owner);
 					const start = this.previewScroll + 1;
 					const end = Math.min(wrapped.length, this.previewScroll + contentRows);
-					push(`    ${this.theme.fg("dim", `[${start}–${end} of ${wrapped.length}]`)}`, owner);
+					push(`    ${this.theme.fg("borderAccent", `[${start}–${end} of ${wrapped.length}]`)}`, owner);
 				} else {
 					this.previewScroll = 0;
 					this.previewScrollable = false;
@@ -558,12 +566,14 @@ export class QuestionnaireView extends Container implements Focusable {
 
 		const customOwner: LineOwner = { questionIndex: this.focusedQuestion, rowIndex: customIndex };
 		const customSelected = state.cursor === customIndex;
-		const customDone = state.answer?.kind === "custom" ? this.theme.fg("accent", "✓ ") : "";
-		const customLabel = paintHoverable(
-			this.theme,
-			customSelected ? this.accent(CUSTOM_ROW_LABEL) : this.theme.fg("dim", CUSTOM_ROW_LABEL),
-			this.isHovered(customOwner),
-		);
+		const customAnswered = state.answer?.kind === "custom";
+		const customDone = customAnswered ? this.ok("✓ ") : "";
+		const customPlain = customAnswered
+			? this.ok(CUSTOM_ROW_LABEL)
+			: customSelected
+				? this.theme.fg("warning", CUSTOM_ROW_LABEL)
+				: this.weak(CUSTOM_ROW_LABEL);
+		const customLabel = paintHoverable(this.theme, customPlain, this.isHovered(customOwner));
 		push(`${this.gutter(customSelected)}${customDone}${customLabel}`, customOwner, true);
 
 		return { lines, owners, hoverTargets };
@@ -599,7 +609,14 @@ export class QuestionnaireView extends Container implements Focusable {
 		if (question?.multiSelect) parts.push("space toggle");
 		if (this.previewScrollable) parts.push("pgup/pgdn scroll");
 		parts.push("enter select", ctrlSwitches ? "tab or ctrl+h/l switch" : "tab switch", "esc cancel");
-		return this.theme.fg("dim", parts.join(" · "));
+		// The keys carry the colour, the prose stays quiet, so the line can be skimmed for
+		// "what do I press" without reading it.
+		const painted = parts.map((part) => {
+			const [keys, ...rest] = part.split(" ");
+			const prose = rest.join(" ");
+			return prose ? `${this.keycap(keys)} ${this.weak(prose)}` : this.keycap(keys);
+		});
+		return painted.join(this.theme.fg("borderMuted", " · "));
 	}
 
 	private terminalRows(): number {
@@ -635,12 +652,33 @@ export class QuestionnaireView extends Container implements Focusable {
 	 * accent colour being visible on every theme.
 	 */
 	private gutter(selected: boolean): string {
-		return selected ? this.theme.fg("accent", "▌ ") : this.theme.fg("dim", "│ ");
+		return selected ? this.theme.fg("accent", "▌ ") : this.theme.fg("borderMuted", "│ ");
+	}
+
+	/**
+	 * Colour carries the state, not the brand.
+	 *
+	 * One hue for everything made the list a wall of blue: the focused row, the labels,
+	 * the chips and the marks all read the same. Each token now answers a different
+	 * question — where the cursor is (accent), what is already settled (success), what can
+	 * be toggled (border), what is secondary text (dim), what is a key (muted) — so the eye
+	 * sorts the rows without reading them.
+	 */
+	private ok(text: string): string {
+		return this.theme.fg("success", text);
+	}
+
+	private weak(text: string): string {
+		return this.theme.fg("dim", text);
+	}
+
+	private keycap(text: string): string {
+		return this.theme.fg("muted", text);
 	}
 
 	/** A filled marker for a toggled option, a hairline one for the rest. */
 	private toggleMark(on: boolean): string {
-		return on ? this.theme.fg("accent", "● ") : this.theme.fg("dim", "○ ");
+		return on ? this.ok("● ") : this.theme.fg("border", "○ ");
 	}
 
 	private accent(text: string): string {
