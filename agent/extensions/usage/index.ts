@@ -58,10 +58,11 @@ import {
 export { XAI_MANAGEMENT_PROVIDER_ID } from "./core.js";
 
 const POLL_INTERVAL_MS = 2 * 60 * 1000;
-const EXTENSION_ID = "@hk_net/pi-usage-bars";
+/** Our own id now: the status key and the update event are both internal to this repo. */
+const EXTENSION_ID = "usage";
 const STATUS_KEY = EXTENSION_ID;
 const USAGE_UPDATE_EVENT = `${EXTENSION_ID}:update`;
-const XAI_MANAGEMENT_PROVIDER_NAME = "xAI Management (pi-usage-bars)";
+const XAI_MANAGEMENT_PROVIDER_NAME = "xAI Management (usage)";
 const PROVIDERS: readonly ProviderKey[] = [
   "codex",
   "claude",

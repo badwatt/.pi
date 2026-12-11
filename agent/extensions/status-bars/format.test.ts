@@ -216,13 +216,13 @@ test("the top row has no mark when memory is not working", () => {
 
 test("the top bar takes only the usage statuses it owns", () => {
   const entries: [string, string][] = [
-    ["@hk_net/pi-usage-bars", "5h ▕████░░░░░░▏ 42%"],
+    ["usage", "5h ▕████░░░░░░▏ 42%"],
     ["autorouter", "[🦾 work · flash]"],
     ["agentmemory", "🧠 agentmemory"],
     ["ollama-usage", "5h ▕███████░░░▏ 72%"],
     ["empty", "  "],
   ];
-  // `ollama-usage` is the plugin's own bar. The vendored usage-bars draws Ollama
+  // `ollama-usage` is the plugin's own bar. The vendored `usage` extension draws Ollama
   // Cloud now, so the key is ignored rather than shown twice.
   assert.deepEqual(usageStatuses(entries), ["5h ▕████░░░░░░▏ 42%"]);
   assert.deepEqual(usageStatuses([]), []);

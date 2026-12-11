@@ -218,7 +218,7 @@ export const otherStatuses = (entries: Iterable<[string, string]>, skip: string)
  * Statuses this bar must ignore everywhere: not on the top row, not in the footer.
  *
  * `ollama-usage` is what `pi-ollama-cloud` publishes for its own bar. The vendored
- * usage-bars draws the Ollama Cloud gauges now, so showing that key too would put
+ * `usage` draws the Ollama Cloud gauges now, so showing that key too would put
  * two Ollama sets on screen the moment the plugin's `usageStatus` is turned back on.
  */
 export const IGNORED_STATUS_KEYS = ["ollama-usage"] as const;
@@ -227,7 +227,7 @@ export const IGNORED_STATUS_KEYS = ["ollama-usage"] as const;
  * Statuses that belong to the top bar's right side: the usage indicators other
  * extensions publish. Everything else stays in the bottom bar.
  */
-export const USAGE_STATUS_KEYS = ["@hk_net/pi-usage-bars"] as const;
+export const USAGE_STATUS_KEYS = ["usage"] as const;
 
 /** The memory indicator, reduced to its emoji, on the top bar's left side. */
 export const MEMORY_STATUS_KEY = "agentmemory";

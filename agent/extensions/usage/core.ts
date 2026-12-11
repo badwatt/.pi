@@ -36,7 +36,7 @@ export type PiProviderId =
   | "baseten"
   | "vercel-ai-gateway"
   | "fireworks"
-  | "pi-usage-bars-xai-management"
+  | "usage-xai-management"
   | "opencode-go"
   | "ollama-cloud"
   | "radius";
@@ -225,7 +225,7 @@ const CLAUDE_LOCK_WAIT_MS = 4_000;
 const CLAUDE_LOCK_POLL_MS = 125;
 const CLAUDE_LOCK_STALE_MS = 20_000;
 
-export const DEFAULT_USAGE_CACHE_FILE = path.join(os.tmpdir(), "pi", "usage-bars-cache.json");
+export const DEFAULT_USAGE_CACHE_FILE = path.join(os.tmpdir(), "pi", "usage-cache.json");
 export const DEFAULT_ZAI_USAGE_ENDPOINT = "https://api.z.ai/api/monitor/usage/quota/limit";
 export const DEFAULT_ZAI_CN_USAGE_ENDPOINT = "https://open.bigmodel.cn/api/monitor/usage/quota/limit";
 export const DEFAULT_KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages";
@@ -266,7 +266,7 @@ export const DEFAULT_OLLAMA_CLOUD_USAGE_ENDPOINT = "https://ollama.com/api/balan
  * organization is cached per session: it does not change.
  */
 export const DEFAULT_RADIUS_ORGANIZATIONS_ENDPOINT = "https://radius.pi.dev/v1/organizations";
-export const XAI_MANAGEMENT_PROVIDER_ID = "pi-usage-bars-xai-management";
+export const XAI_MANAGEMENT_PROVIDER_ID = "usage-xai-management";
 
 export function resolveUsageEndpoints(env: NodeJS.ProcessEnv = process.env): UsageEndpoints {
   const configured = (value: string | undefined, fallback: string) => {

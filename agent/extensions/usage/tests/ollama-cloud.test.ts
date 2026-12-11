@@ -1,5 +1,5 @@
 /**
- * Ollama Cloud in usage-bars: the windows arrive as `remaining_percent` and must
+ * Ollama Cloud in `usage`: the windows arrive as `remaining_percent` and must
  * be reported as used, which is the direction every other provider uses.
  */
 import assert from "node:assert/strict";

@@ -1,9 +1,9 @@
-# usage-bars
+# usage
 
 Quota, balance and spend indicators for the active Pi provider: a footer status
 bar, and a `/usage` panel with the readable detail.
 
-**Vendored, not installed.** This is `@hk_net/pi-usage-bars` **0.8.0** (MIT, see
+**Vendored, not installed.** This was `@hk_net/pi-usage-bars` **0.8.0** (MIT, see
 `LICENSE`) copied into the repo so it can be edited — it is no longer consumed
 from npm. `index.ts` and `core.ts` are upstream files with one addition, listed
 below; everything else in them is unchanged.
@@ -121,7 +121,7 @@ quota, and showing its bars there would be wrong.
 ## Updating
 
 Upstream is copied, not patched by script, so an update is: re-copy
-`extensions/usage-bars/{index.ts,core.ts}` and `LICENSE` from the new version,
+`extensions/usage/{index.ts,core.ts}` and `LICENSE` from the new version,
 re-apply the OpenCode Go additions listed above, then run the tests. Keep
 `from "./core.js"` in `index.ts`: Pi's bundler resolves that to the `.ts` source,
 which is this repo's convention, and the published package uses a bare `./core`.
@@ -129,7 +129,7 @@ which is this repo's convention, and the published package uses a bare `./core`.
 ## Tests
 
 ```sh
-cd agent/extensions/usage-bars && node --test tests/*.test.ts
+cd agent/extensions/usage && node --test tests/*.test.ts
 ```
 
 `core.ts` has no sibling imports, so no resolver hook is needed.

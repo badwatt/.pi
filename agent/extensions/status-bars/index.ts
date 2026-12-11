@@ -351,7 +351,7 @@ export default function(pi: ExtensionAPI): void {
   /**
    * Repaint now, and again while an extension's own fetch is still in the air.
    *
-   * usage-bars publishes its gauges with `setStatus` *after* an HTTP call, and on a
+   * `usage` publishes its gauges with `setStatus` *after* an HTTP call, and on a
    * real network that lands well after the turn's last paint — the bars then showed
    * the previous provider until the next keypress forced a frame. The renders are
    * cheap (the TUI coalesces them and cached components return the same lines), and
