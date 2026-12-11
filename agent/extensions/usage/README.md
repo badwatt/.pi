@@ -94,7 +94,9 @@ Filled cells are `floor(percent / 10)`, the same rounding `pi-ollama-cloud` uses
 names its window from what the provider reports — Codex sends `limit_window_seconds`, so an
 18 000-second window reads `5h` and a 604 800-second one `7d`, with no constant to update
 when a window changes — and a provider that declares no length gets a word rather than a
-bare letter.
+bare letter. **MiniMax is the exception**: its payload says only `window_type: "interval"`, so
+its five-hour plan interval is a fixed label, chosen by the owner over an uninformative
+"Interval", and pinned by a test so it cannot drift back.
 The provider name left the status line for the same reason it is absent there: the
 footer already names the model, and `/usage` keeps the label on each row.
 

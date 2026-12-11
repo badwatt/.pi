@@ -1381,7 +1381,10 @@ export function extractMiniMaxUsageFromPayload(payload: unknown, nowMs = Date.no
     weekly: Number((weekly?.percent ?? 0).toFixed(2)),
     sessionQuota: session.quota,
     weeklyQuota: weekly?.quota,
-    sessionLabel: "Interval",
+    // MiniMax's plan interval is five hours. Its payload does not state the length — only
+    // `window_type: "interval"` and the next reset — so unlike Codex this cannot be read
+    // from the data, and the owner chose the fixed label over an uninformative "Interval".
+    sessionLabel: "5-hour",
     weeklyLabel: "Weekly",
     weeklyHidden: !weekly,
     sessionResetsAt: session.resetsAt,
