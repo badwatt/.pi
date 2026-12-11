@@ -65,7 +65,7 @@ import {
   type AutoState,
   correctionIsUnresolved,
 } from "./phases.js";
-import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_TOOL, HANDOFF_TOOL, REPORT_PARTIAL_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
+import { ANSWER_TOOL, ASK_BOSS_TOOL, ASK_QUESTION_TOOL, ASK_TOOL, HANDOFF_TOOL, REPORT_PARTIAL_TOOL, isReadOnlyPhase, phaseInstruction } from "./prompts.js";
 import { withSystemInstruction } from "./system-prompt.js";
 import { buildUserContext, mapUserNeed, resumeTask } from "./user-input.js";
 import { lastAssistantAborted, lastAssistantError, lastAssistantText } from "./transcript.js";
@@ -242,9 +242,23 @@ export default function autorouter(pi: ExtensionAPI): void {
   }
 
   /** Boss tools: read-only inspectors the session knows, plus the two exits. */
+  /**
+   * The tool the boss asks the user with.
+   *
+   * `ask_user` is this extension's own: one free-text question. The `ask_user_question`
+   * extension renders options and returns the choice inside the same turn, which is what a
+   * boss asking "which of these two?" wants. When the session has it, it replaces the plain
+   * one: offering both would leave the model picking the weaker tool by accident, and a
+   * prompt that explains the difference costs bytes on every request.
+   */
+  function askTool(): string {
+    const known = availableTools(typeof pi.getAllTools === "function" ? (pi.getAllTools() as any) : []);
+    return known.has(ASK_QUESTION_TOOL) ? ASK_QUESTION_TOOL : ASK_TOOL;
+  }
+
   function bossToolSet(): string[] {
     const known = availableTools(typeof pi.getAllTools === "function" ? (pi.getAllTools() as any) : []);
-    return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL, ANSWER_TOOL, ASK_TOOL];
+    return [...BOSS_INSPECT.filter((name) => known.has(name)), HANDOFF_TOOL, ANSWER_TOOL, askTool()];
   }
 
   const workerToolSet = (): string[] =>
@@ -976,7 +990,7 @@ export default function autorouter(pi: ExtensionAPI): void {
   pi.on("context_with_system", guarded("context_with_system", (event: any) => {
     if (!rt.config.enabled || rt.passive || rt.state.phase === "idle") return;
     if (!Array.isArray(event?.messages)) return;
-    const messages = withSystemInstruction(event.messages, phaseInstruction(rt.state));
+    const messages = withSystemInstruction(event.messages, phaseInstruction(rt.state, askTool()));
     return messages === undefined ? undefined : { messages };
   }));
 

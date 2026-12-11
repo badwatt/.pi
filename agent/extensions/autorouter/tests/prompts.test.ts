@@ -58,7 +58,9 @@ const fixedState = () => {
 const rendered = (name: keyof typeof BUDGET, build: (state: ReturnType<typeof fixedState>) => void): void => {
   const state = fixedState();
   build(state);
-  const text = phaseInstruction(state) ?? "";
+  // Rendered with the longer tool name: that is what a session with the ask-user-question
+  // extension gets, and the budget is only worth something if it guards the real text.
+  const text = phaseInstruction(state, "ask_user_question") ?? "";
   const bytes = Buffer.byteLength(text, "utf8");
   assert.ok(bytes <= BUDGET[name], `${name}: ${bytes} bytes exceed the ${BUDGET[name]}-byte budget`);
 };
