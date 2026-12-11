@@ -556,6 +556,10 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     return theme.fg(colorForPercent(clampPercent(value)), formatPercent(value));
   };
 
+  /** `5h`, `7d`, `90m`: a lane label that already states its window's length. */
+  const isDurationLabel = (label: string | undefined): label is string =>
+    typeof label === "string" && /^\d+[dmh]$/.test(label);
+
   const renderBar = (theme: Theme, value: number) => {
     const percent = clampPercent(value);
     // Same gauge as pi-ollama-cloud, so every provider's bar reads alike: ten
@@ -613,13 +617,20 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     // Window names are what the user reads, so they say the length: 5h, 7d, 30d.
     // Reset countdowns moved to `/usage` — the bar is the glanceable view, and a
     // footer that also spells out "resets in 4d 6h" twice is unreadable.
-    const sessionPrefix = data.sessionLabel === "5-hour"
-      ? "5h"
-      : data.sessionLabel === "Interval"
-        ? "int"
-        : data.sessionLabel === "Key limit"
-          ? "key"
-          : "s";
+    // A lane names its window. A label that already is a duration — `5h`, `7d` — comes from
+    // the provider's own payload and is used as-is; the rest name a kind of window.
+    const sessionPrefix = isDurationLabel(data.sessionLabel)
+      ? data.sessionLabel
+      : data.sessionLabel === "5-hour"
+        ? "5h"
+        : data.sessionLabel === "Interval"
+          ? "int"
+          : data.sessionLabel === "Key limit"
+            ? "key"
+            : "s";
+    // The weekly lane used to print a literal `7d`; it now uses the label when the payload
+    // gives one, so a provider with a different weekly window is not mislabelled.
+    const weeklyPrefix = isDurationLabel(data.weeklyLabel) ? data.weeklyLabel : "7d";
     const quotaLanes: string[] = [];
     if (!data.sessionHidden) {
       quotaLanes.push(
@@ -629,7 +640,7 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     }
     if (!data.weeklyHidden) {
       quotaLanes.push(
-        theme.fg("muted", "7d ") + renderBar(theme, weekly) + " " + renderPercent(theme, data.weekly) +
+        theme.fg("muted", `${weeklyPrefix} `) + renderBar(theme, weekly) + " " + renderPercent(theme, data.weekly) +
           (data.weeklyQuota ? theme.fg("muted", ` ${formatQuota(data.weeklyQuota, true)}`) : ""),
       );
     }

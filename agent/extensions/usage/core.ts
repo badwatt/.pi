@@ -675,6 +675,25 @@ function readClaudeCacheOutcome(cacheFile = DEFAULT_USAGE_CACHE_FILE, nowMs = Da
   return null;
 }
 
+/**
+ * A window's length as the footer prints it: `5h`, `7d`, `90m`.
+ *
+ * Read from the duration the provider reports, never assumed: a lane that says `5h` because
+ * the payload said 18 000 seconds is naming the window it actually measures, and an account
+ * with a different window gets its own number without a code change.
+ *
+ * Whole days if the duration divides by one, then whole hours, then minutes — the largest
+ * unit that fits exactly, so `7d` does not read `168h`.
+ */
+export function windowLabel(seconds: number | null | undefined): string | undefined {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  const day = 86_400;
+  const hour = 3_600;
+  if (seconds % day === 0) return `${Math.round(seconds / day)}d`;
+  if (seconds % hour === 0) return `${Math.round(seconds / hour)}h`;
+  return `${Math.round(seconds / 60)}m`;
+}
+
 export function parseCodexRateLimit(data: any): UsageData {
   const rateLimit = data?.rate_limit ?? data?.rate_limits;
   const primary = rateLimit?.primary_window ?? rateLimit?.primary ?? rateLimit?.five_hour;
@@ -703,6 +722,14 @@ export function parseCodexRateLimit(data: any): UsageData {
   return {
     session: readPercentCandidate(sessionWindow?.used_percent) ?? 0,
     weekly: readPercentCandidate(weeklyWindow?.used_percent) ?? 0,
+    // Named from the duration Codex reports, so the lane says what it measures: 18 000
+    // seconds is `5h`, and a different window needs no code change.
+    ...(windowLabel(sessionWindow?.limit_window_seconds)
+      ? { sessionLabel: windowLabel(sessionWindow?.limit_window_seconds) }
+      : {}),
+    ...(windowLabel(weeklyWindow?.limit_window_seconds)
+      ? { weeklyLabel: windowLabel(weeklyWindow?.limit_window_seconds) }
+      : {}),
     ...(!sessionWindow ? { sessionHidden: true } : {}),
     ...(!weeklyWindow ? { weeklyHidden: true } : {}),
     sessionResetsIn: reset(sessionWindow),
