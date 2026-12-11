@@ -26,12 +26,17 @@ which upstream does not have.
 
 **Radius** is the odd one out: it is a prepaid **balance**, not a rate window. Its balance
 endpoint wants an organization id, so the read is two steps — list the organizations the
-credential can see, then read the first one's `billing/balance`. It is drawn as a gauge of what was **spent**: the money left first, then a bar that fills
-from empty to full as the credit goes, `(credit_balance - available) / credit_balance`. Same
-direction and same colour rule as every lane here — green, amber past 70%, red past 90% — so
-a drained account is a red full bar and an untouched one is an empty bar. Credit and
-reserved live in the notice line, and both lanes stay hidden because a prepaid balance has
-no period. The organization id is cached per process and forgotten
+credential can see, then read the first one's `billing/balance`. The money is the whole answer when there is no limit to measure against. `available` is
+`credit_balance - reserved`, so `credit - available` is money **held by in-flight requests**,
+not money spent: a percentage built from it would move backwards on a top-up and call a
+reservation "spend".
+
+A bar appears only when the organization has a **Radius budget**, which is the one honest
+denominator — `budgets/usage` reports `used` against `limit` per period. Then the amount
+stays in front and the bar fills as the budget is spent, with the same colour rule as every
+lane (green, amber past 70%, red past 90%). The fullest budget is the one shown, a monthly
+limit is preferred, and its period and reset go in the notice line. With no budget the bar
+is absent rather than invented. The organization id is cached per process and forgotten
 on a 404, so a moved organization recovers on the next poll instead of erroring for the rest
 of the session. Its own protocol: `GET https://radius.pi.dev/v1/organizations`, then
 `GET …/v1/organizations/{id}/billing/balance` with the Pi credential as a bearer token.

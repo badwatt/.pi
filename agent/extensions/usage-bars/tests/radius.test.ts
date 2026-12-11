@@ -10,6 +10,7 @@ import {
   DEFAULT_RADIUS_ORGANIZATIONS_ENDPOINT,
   detectProvider,
   extractRadiusBalance,
+  extractRadiusBudgetGauge,
   extractRadiusOrganization,
   providerToPiProviderId,
   resolveUsageEndpoints,
@@ -29,42 +30,66 @@ test("the organization is discovered from the credential", () => {
   assert.equal(extractRadiusOrganization(null), null);
 });
 
-test("the balance becomes a gauge of what was spent, with the money left in front", () => {
+test("the balance is money, and no bar: the endpoint gives no denominator", () => {
   const usage = extractRadiusBalance(live);
   assert.ok(usage);
-  // 8.72 of 9.81 left is 11% spent: the bar fills as the money goes, like every lane here.
-  assert.equal(usage.balanceGauge?.percent, 11);
-  assert.equal(usage.balanceGauge?.label, "$8.72");
+  // `credit - available` is 1.09, which the payload also calls `reserved`: that is money held
+  // by in-flight requests, not money spent. A percentage needs a limit, so there is no bar.
+  assert.equal(usage.balanceGauge, undefined);
+  assert.equal(usage.accountBalance?.amount, 8.7196);
+  assert.equal(usage.accountBalance?.label, "", "no \"Available\" label: the amount says it");
   // A prepaid balance has no period, so no lanes.
   assert.equal(usage.sessionHidden, true);
   assert.equal(usage.weeklyHidden, true);
-  // And no "Available" label: the amount says it.
-  assert.equal(usage.accountBalance, undefined);
   assert.match(usage.notice ?? "", /^Credit 9\.81/);
   assert.match(usage.notice ?? "", /reserved 1\.09$/);
 });
 
 test("a balance with nothing reserved says so by staying quiet", () => {
   const usage = extractRadiusBalance({ balance: { credit_balance: 4, reserved: 0, available: 4 } });
-  assert.equal(usage?.balanceGauge?.percent, 0, "nothing spent is an empty bar");
-  assert.equal(usage?.balanceGauge?.label, "$4.00");
   assert.equal(usage?.notice, "Credit 4.00");
+  assert.equal(usage?.accountBalance?.amount, 4);
   // A payload with no balance at all is rejected, not drawn as zero.
   assert.equal(extractRadiusBalance({ ok: true }), null);
   assert.equal(extractRadiusBalance(null), null);
 });
 
-test("the fill is spent credit, and a drained account is a full bar", () => {
-  const drained = extractRadiusBalance({ balance: { credit_balance: 10, reserved: 0, available: 0 } });
-  assert.equal(drained?.balanceGauge?.percent, 100, "nothing left is a full bar");
-  // Half spent is half a bar — the number the gauge has to answer at a glance.
-  const half = extractRadiusBalance({ balance: { credit_balance: 10, reserved: 0, available: 5 } });
-  assert.equal(half?.balanceGauge?.percent, 50);
-  // No credit ceiling means no ratio to draw: an empty bar, not a red one, because nothing
-  // known is not the same as nothing left.
-  const unknown = extractRadiusBalance({ balance: { available: 3 } });
-  assert.equal(unknown?.balanceGauge?.percent, 0);
-  assert.equal(unknown?.balanceGauge?.label, "$3.00");
+test("a budget is what turns the money into a bar, and it fills as the budget is spent", () => {
+  const budget = (used: number, limit: number, period = "month", enabled = true) => ({
+    overview: {
+      budgets: [{
+        budget: { id: "b1", name: "monthly", enabled, group: null },
+        limits: [{ period, perMember: null, shared: { limit, used, resetAt: "2027-01-01T00:00:00Z" } }],
+      }],
+    },
+  });
+  const half = extractRadiusBudgetGauge(budget(10, 20), Date.parse("2026-12-11T00:00:00Z"));
+  assert.equal(half?.percent, 50);
+  assert.match(half?.note ?? "", /^Budget monthly \$10\.00\/\$20\.00 per month/);
+  // Spent out is a full bar, untouched is empty — the same direction as every lane here.
+  assert.equal(extractRadiusBudgetGauge(budget(20, 20))?.percent, 100);
+  assert.equal(extractRadiusBudgetGauge(budget(0, 20))?.percent, 0);
+  // No budget, a disabled one, or a zero limit: no bar, because there is nothing to measure.
+  assert.equal(extractRadiusBudgetGauge({ overview: { budgets: [] } }), null);
+  assert.equal(extractRadiusBudgetGauge(budget(5, 20, "month", false)), null);
+  assert.equal(extractRadiusBudgetGauge(budget(5, 0)), null);
+  assert.equal(extractRadiusBudgetGauge({}), null);
+});
+
+test("with several budgets the fullest one is the one shown", () => {
+  const payload = {
+    overview: {
+      budgets: [
+        { budget: { id: "a", name: "loose", enabled: true, group: null },
+          limits: [{ period: "month", perMember: null, shared: { limit: 100, used: 10, resetAt: null } }] },
+        { budget: { id: "b", name: "tight", enabled: true, group: null },
+          limits: [{ period: "month", perMember: null, shared: { limit: 20, used: 15, resetAt: null } }] },
+      ],
+    },
+  };
+  const gauge = extractRadiusBudgetGauge(payload);
+  assert.equal(gauge?.percent, 75);
+  assert.match(gauge?.note ?? "", /tight/);
 });
 
 test("detection needs the provider id and radius.pi.dev", () => {

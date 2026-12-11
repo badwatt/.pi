@@ -1101,6 +1101,57 @@ export function compactMoney(amount: number, unit: string): string {
   return `${rounded.toFixed(2)} ${unit}`;
 }
 
+/**
+ * The budget a Radius bar can honestly measure against, or null.
+ *
+ * The balance endpoint gives no denominator: `available = credit_balance - reserved`, so
+ * `credit - available` is money held by in-flight requests, not money spent. A percentage
+ * needs a limit someone set, and Radius budgets are exactly that — `used` against `limit`
+ * over a period. With no budget there is no honest fill, so there is no bar.
+ *
+ * A monthly limit is preferred (the period a subscription is read in); otherwise the first
+ * limit the budget declares. `shared` is the organization-wide figure; `perMember` is a
+ * member's own, and only the `principal` kind carries the numbers directly.
+ */
+export function extractRadiusBudgetGauge(
+  payload: unknown,
+  nowMs = Date.now(),
+): { percent: number; note: string } | null {
+  const budgetList = asObject(asObject(payload)?.overview)?.budgets;
+  if (!Array.isArray(budgetList)) return null;
+  const candidates: Array<{ percent: number; note: string }> = [];
+  for (const entry of budgetList) {
+    const record = asObject(entry);
+    const budget = asObject(record?.budget);
+    if (!budget?.enabled) continue;
+    const limits = Array.isArray(record?.limits) ? record.limits.map(asObject) : [];
+    if (!limits.length) continue;
+    const month = limits.find((limit) => limit?.period === "month");
+    const limit = month ?? limits.find((candidate) => candidate !== null) ?? undefined;
+    if (!limit) continue;
+    const shared = asObject(limit.shared);
+    const member = asObject(limit.perMember);
+    const amount = shared ?? (member?.kind === "principal" ? member : null);
+    if (!amount) continue;
+    const cap = readNumber(amount.limit);
+    const used = readNumber(amount.used);
+    if (cap === null || cap <= 0) continue;
+    const spent = used ?? 0;
+    const reset = normalizeIsoDate(amount.resetAt);
+    const period = typeof limit.period === "string" ? limit.period.replace(/_/g, " ") : "period";
+    const name = typeof budget.name === "string" && budget.name ? budget.name : "budget";
+    candidates.push({
+      percent: clampPercent((spent / cap) * 100),
+      note:
+        `Budget ${name} ${compactMoney(spent, "USD")}/${compactMoney(cap, "USD")} per ${period}` +
+        (reset ? `, resets ${formatResetsAt(reset, nowMs)}` : ""),
+    });
+  }
+  if (!candidates.length) return null;
+  // The most consumed budget is the one worth watching.
+  return candidates.reduce((worst, candidate) => (candidate.percent > worst.percent ? candidate : worst));
+}
+
 export function extractRadiusBalance(payload: unknown): UsageData | null {
   const root = asObject(payload);
   const balance = asObject(root?.balance);
@@ -1111,10 +1162,6 @@ export function extractRadiusBalance(payload: unknown): UsageData | null {
   if (available === null && credit === null) return null;
   const unit = typeof root?.currency === "string" && root.currency ? root.currency : "USD";
   const spend = available ?? credit ?? 0;
-  // What was spent, against the credit the account holds: an untouched balance is an empty
-  // bar and a drained one is full, the same direction as every other provider here — so the
-  // colour means the same thing everywhere (high is bad) and needs no special case.
-  const percent = credit !== null && credit > 0 ? clampPercent(((credit - spend) / credit) * 100) : 0;
   const note = [
     `Credit ${credit === null ? "?" : credit.toFixed(2)}`,
     reserved === null || reserved === 0 ? null : `reserved ${reserved.toFixed(2)}`,
@@ -1124,9 +1171,9 @@ export function extractRadiusBalance(payload: unknown): UsageData | null {
     weekly: 0,
     sessionHidden: true,
     weeklyHidden: true,
-    // No windows: a prepaid balance has no period. The gauge shows the money left, with the
-    // amount in front of it, which is what the provider actually meters.
-    balanceGauge: { percent, label: compactMoney(spend, unit) },
+    // No windows: a prepaid balance has no period. The money is the whole answer here — the
+    // bar is added by the budget read below, because a percentage needs a limit someone set.
+    accountBalance: { amount: spend, unit, label: "" },
     notice: note,
   };
 }
@@ -1154,7 +1201,26 @@ export async function fetchRadiusUsage(token: string, config: FetchConfig = {}):
     if (balance.status === 404) radiusOrganization = null;
     return { session: 0, weekly: 0, error: balance.error };
   }
-  return extractRadiusBalance(balance.data) ?? { session: 0, weekly: 0, error: "unrecognized response shape" };
+  const usage = extractRadiusBalance(balance.data);
+  if (!usage) return { session: 0, weekly: 0, error: "unrecognized response shape" };
+
+  // A bar only when a budget sets the limit; the money alone otherwise.
+  const budgets = await requestJson(
+    `${base}/v1/organizations/${encodeURIComponent(radiusOrganization)}/budgets/usage`,
+    { headers },
+    config,
+  );
+  if (budgets.ok) {
+    const gauge = extractRadiusBudgetGauge(budgets.data);
+    if (gauge) {
+      return {
+        ...usage,
+        balanceGauge: { percent: gauge.percent, label: compactMoney(usage.accountBalance?.amount ?? 0, usage.accountBalance?.unit ?? "USD") },
+        notice: [usage.notice, gauge.note].filter(Boolean).join(" · "),
+      };
+    }
+  }
+  return usage;
 }
 
 interface MiniMaxWindow {  percent: number;
