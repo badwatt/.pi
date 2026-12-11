@@ -16,6 +16,7 @@ import { truncateToWidth, visibleWidth } from "@mariozechner/pi-tui";
 import {
   formatElapsed,
   MEMORY_STATUS_KEY,
+  ROUTER_ENABLED_STATUS_KEY,
   renderTopBar,
   outputTokens,
   otherStatuses,
@@ -171,9 +172,10 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         // only place Pi hands out the other extensions' statuses. The header reads
         // this snapshot on its next frame; a change asks for that frame.
         const memory = statuses.get(MEMORY_STATUS_KEY);
-        // The router's own status key, which it sets while it drives a phase and clears
-        // between tasks: presence is what "autorouter is working" means here.
-        const routerDriving = Boolean(router?.trim());
+        // "On" and "working" are different questions: the label key only exists while a phase
+        // runs, so following it made the mark flicker with every task. `autorouter-enabled` is
+        // set for as long as the router is enabled.
+        const routerDriving = Boolean(statuses.get(ROUTER_ENABLED_STATUS_KEY)?.trim()) || Boolean(router?.trim());
         const usages = usageStatuses(statuses);
         const snapshot = `${memory ?? ""}\u0000${routerDriving ? "1" : "0"}\u0000${usages.join("\u0000")}`;
         if (snapshot !== state.topSnapshot) {
@@ -389,6 +391,21 @@ export default function(pi: ExtensionAPI): void {
       }, delay);
     }
   };
+
+  // The router's status value changes without pi repainting this bar, so the event is what
+  // makes the compass appear and disappear with the toggle instead of at the next tick. The
+  // value comes from the event, not from the footer's next render: the top row is painted
+  // before the footer in the same frame, so reading what the footer recorded there would show
+  // the previous state — the same lag the rule colour had.
+  pi.events?.on?.("autorouter:enabled", (data: unknown) => {
+    const enabled = Boolean((data as { enabled?: unknown } | null)?.enabled);
+    if (enabled === state.topRouter) return;
+    state.topRouter = enabled;
+    // Keep the snapshot in step, or the footer's next comparison would republish the old one.
+    state.topSnapshot = `${state.topMemory ?? ""}\u0000${enabled ? "1" : "0"}\u0000${state.topUsages.join("\u0000")}`;
+    requestRender();
+    state.usageTui?.requestRender?.();
+  });
 
   pi.on("turn_end", (event) => {
     if (event.message.role === "assistant") repaintSoon();

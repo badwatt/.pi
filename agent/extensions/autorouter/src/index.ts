@@ -311,7 +311,28 @@ export default function autorouter(pi: ExtensionAPI): void {
     return true;
   }
 
+  /**
+   * The status key that says the router is ON, not what it is doing.
+   *
+   * The label key above only exists while a phase runs, so anything watching for "autorouter
+   * is in play" saw it flicker with every task. This one is set once while `enabled` is true
+   * and cleared when it is off — which is what a footer icon should follow.
+   */
+  const ENABLED_STATUS_KEY = "autorouter-enabled";
+  /** Last value announced, so the event fires on a change rather than on every status call. */
+  let announcedEnabled: boolean | null = null;
+
   function updateStatus(ctx: any): void {
+    // Published even with the status bar off: the router's own label is a preference, whether
+    // it is running is a fact another extension may want.
+    ctx?.ui?.setStatus?.(ENABLED_STATUS_KEY, rt.config.enabled ? "on" : undefined);
+    // A status value changes without pi repainting anyone else's bar, so a mark that follows
+    // it would linger until the next tick — the footer's own timer, up to 30 seconds. The
+    // event is the only way to say "this just changed, redraw".
+    if (announcedEnabled !== rt.config.enabled) {
+      announcedEnabled = rt.config.enabled;
+      pi.events?.emit?.("autorouter:enabled", { enabled: rt.config.enabled });
+    }
     if (!rt.statusBar) {
       ctx?.ui?.setStatus?.("autorouter", undefined);
       return;

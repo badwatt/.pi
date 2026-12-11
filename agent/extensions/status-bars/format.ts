@@ -245,6 +245,14 @@ export const ROUTER_MARK = "\u{1F9ED}";
  */
 export const LEAN_CTX_MARK = "\u{1FAB6}";
 
+/**
+ * The key autorouter publishes while it is enabled.
+ *
+ * The label key it also publishes only lives for the duration of a phase, which is too
+ * narrow for a mark that answers "is the router in play".
+ */
+export const ROUTER_ENABLED_STATUS_KEY = "autorouter-enabled";
+
 /** The memory indicator, reduced to its emoji, on the top bar's left side. */
 export const MEMORY_STATUS_KEY = "agentmemory";
 
