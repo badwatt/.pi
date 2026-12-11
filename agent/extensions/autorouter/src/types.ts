@@ -116,6 +116,7 @@ export interface RegistryModel {
   api?: string;
   baseUrl?: string;
   reasoning?: boolean;
+  maxTokens?: number;
   /** USD per million tokens, as Pi's catalog declares it. */
   cost?: Pricing;
   thinkingLevelMap?: Record<string, string | null>;
@@ -125,6 +126,7 @@ export interface RegistryModel {
 
 export interface ModelRegistryLike {
   find?: (provider: string, modelId: string) => RegistryModel | undefined;
+  complete?: (model: any, context: any, options?: any) => Promise<any>;
   getAll?: () => RegistryModel[];
   getAvailable?: () => RegistryModel[];
   getModelsOfType?: (type: any, provider?: any) => readonly RegistryModel[];

@@ -25,6 +25,7 @@ TESTS=(
   noop-escalation
   classifier-context
   model-switch
+  compaction-retry
   retry-takeover
   failover-continuation
   answer-verdict

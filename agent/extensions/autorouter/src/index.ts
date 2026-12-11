@@ -15,7 +15,7 @@
  * in `commands.ts`, the working-tree probing in `git.ts`.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { convertToLlm, serializeConversation, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   capOutputTokens,
   clearFailure,
@@ -74,6 +74,7 @@ import { emptyLedger, formatLedger, noteDecision, noteSwitch, recordUsage, type 
 import { rehydrate, roleForPhase, sameRouteState, toRouteState } from "./router.js";
 import { expandPiDefault, isPiDefault, type PiDefaults } from "./pi-default.js";
 import { effectiveThinkingLevel } from "./effort.js";
+import { createSessionBeforeCompactHandler } from "./compaction.js";
 import { piThinkingLevels } from "./effort-pi.js";
 import type { AutoConfig, ClassifierModel, ModelRegistryLike, Pricing, RoleModel } from "./types.js";
 
@@ -768,6 +769,27 @@ export default function autorouter(pi: ExtensionAPI): void {
   }
 
   // ── Session lifecycle ─────────────────────────────────────────
+  // Replaced summary generation stays testable without importing Pi's host runtime.
+  pi.on("session_before_compact", guarded("session_before_compact", createSessionBeforeCompactHandler({
+    enabled: () => rt.config.enabled && !rt.passive,
+    currentModel: (ctx) => ctx?.model,
+    resolveWorker: (ctx) => resolveRole("worker", ctx),
+    findModel: (ctx, ref) => registry(ctx)?.find?.(ref.provider, ref.modelId),
+    serialize: (messages) => serializeConversation(convertToLlm(messages)),
+    supportedEffort: (model) => piThinkingLevels(model) ?? [],
+    complete: (ctx, model, prompt, options) => {
+      const modelRegistry = registry(ctx);
+      if (!modelRegistry?.complete) throw new Error("model registry cannot complete summary requests");
+      return modelRegistry.complete(model, {
+        messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }],
+      }, {
+        ...(typeof options.maxTokens === "number" ? { maxTokens: options.maxTokens } : {}),
+        signal: options.signal,
+        cacheRetention: "none",
+        ...(options.reasoning && options.reasoning !== "off" ? { reasoning: options.reasoning } : {}),
+      });
+    },
+  })));
 
   pi.on("session_start", guarded("session_start", async (_event, ctx) => {
     const loaded: LoadedConfig = await loadConfig(ctx.cwd).catch(() => ({
