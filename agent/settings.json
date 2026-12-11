@@ -34,10 +34,11 @@
     }
   },
   "enabledModels": [
-    "ollama-cloud/*",
     "minimax/*",
+    "ollama-cloud/*",
     "openai-codex/*",
-    "opencode-go/*"
+    "opencode-go/*",
+    "radius/*"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.55.13"
