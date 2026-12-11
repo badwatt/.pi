@@ -60,6 +60,15 @@ type FooterState = {
   topMemory: string | undefined;
   /** Usage statuses, in `USAGE_STATUS_KEYS` order, for the widget's right side. */
   topUsages: string[];
+  /** Whether autorouter publishes its status right now, i.e. it is driving a phase. */
+  topRouter: boolean;
+  /**
+   * Whether lean-ctx is loaded.
+   *
+   * It publishes no status, so its tools are the signal — read once at session start, since
+   * the set only changes with a reload.
+   */
+  leanCtx: boolean;
 };
 const state: FooterState = {
   model: null,
@@ -75,6 +84,8 @@ const state: FooterState = {
   topSnapshot: "\u0000",
   topMemory: undefined,
   topUsages: [],
+  topRouter: false,
+  leanCtx: false,
 };
 const requestRender = (): void => state.footer?.tui.requestRender();
 const resetTimings = (): void => {
@@ -114,6 +125,7 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
   state.cwd = ctx.cwd;
   state.model = (ctx.model as ModelRef | null) ?? null;
+  state.leanCtx = (pi.getAllTools?.() ?? []).some((tool: any) => tool?.name === "ctx_read");
   ctx.ui.setFooter((tui, theme, data) => {
     const unsubscribe = data.onBranchChange(() => tui.requestRender());
     const timer = setInterval(() => tui.requestRender(), RENDER_INTERVAL_MS);
@@ -159,11 +171,15 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         // only place Pi hands out the other extensions' statuses. The header reads
         // this snapshot on its next frame; a change asks for that frame.
         const memory = statuses.get(MEMORY_STATUS_KEY);
+        // The router's own status key, which it sets while it drives a phase and clears
+        // between tasks: presence is what "autorouter is working" means here.
+        const routerDriving = Boolean(router?.trim());
         const usages = usageStatuses(statuses);
-        const snapshot = `${memory ?? ""}\u0000${usages.join("\u0000")}`;
+        const snapshot = `${memory ?? ""}\u0000${routerDriving ? "1" : "0"}\u0000${usages.join("\u0000")}`;
         if (snapshot !== state.topSnapshot) {
           state.topSnapshot = snapshot;
           state.topMemory = memory;
+          state.topRouter = routerDriving;
           state.topUsages = usages;
           // Both bars belong to this extension; ask once, and the comparison above
           // stops the loop on the next frame.
@@ -277,12 +293,18 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
     (_tui, theme) => {
       state.usageTui = _tui as { requestRender?: () => void };
       const renderRow = (width: number): string[] => {
-        const hasBar = state.topUsages.length > 0 || Boolean(state.topMemory);
+        const hasBar =
+          state.topUsages.length > 0 || Boolean(state.topMemory) || state.topRouter || state.leanCtx;
         const bar = hasBar
           ? [truncateToWidth(
               renderTopBar(
                 theme,
-                { ...(state.topMemory ? { memory: state.topMemory } : {}), usages: state.topUsages },
+                {
+                  ...(state.topMemory ? { memory: state.topMemory } : {}),
+                  router: Boolean(state.topRouter),
+                  leanCtx: state.leanCtx,
+                  usages: state.topUsages,
+                },
                 width,
               ),
               width,

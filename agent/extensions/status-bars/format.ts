@@ -229,6 +229,22 @@ export const IGNORED_STATUS_KEYS = ["ollama-usage"] as const;
  */
 export const USAGE_STATUS_KEYS = ["usage"] as const;
 
+/**
+ * The router's mark: a compass, because its job is choosing which way a request goes.
+ *
+ * Shown while autorouter is driving a phase, which is exactly when it publishes its status
+ * key — between tasks it clears the key and the mark goes with it.
+ */
+export const ROUTER_MARK = "\u{1F9ED}";
+
+/**
+ * lean-ctx's mark: a feather, for a context trimmed to fit.
+ *
+ * It has no status key to read, so the session's knowledge of its tools is the signal: the
+ * extension is loaded and will answer `ctx_*` calls.
+ */
+export const LEAN_CTX_MARK = "\u{1FAB6}";
+
 /** The memory indicator, reduced to its emoji, on the top bar's left side. */
 export const MEMORY_STATUS_KEY = "agentmemory";
 
@@ -269,12 +285,19 @@ export const plainWidth = (text: string): number => text.replace(/\x1b\[[0-9;]*m
  */
 export const renderTopBar = (
   theme: Theme,
-  parts: { memory?: string; usages: string[] },
+  parts: { memory?: string; router?: boolean; leanCtx?: boolean; usages: string[] },
   width: number,
 ): string => {
-  const memory = memoryMark(theme, parts.memory);
+  // Left-packed, in a fixed order: a mark that is absent takes no room, so the next one
+  // moves into its place instead of leaving a hole.
+  const marks = [
+    memoryMark(theme, parts.memory),
+    parts.router ? theme.fg("accent", ROUTER_MARK) : "",
+    parts.leanCtx ? theme.fg("accent", LEAN_CTX_MARK) : "",
+  ].filter(Boolean);
+  const left = marks.join(" ");
   const usages = parts.usages.join(theme.fg("dim", "  "));
-  return memory + " ".repeat(barGap(plainWidth(memory), plainWidth(usages), width)) + usages;
+  return left + " ".repeat(barGap(plainWidth(left), plainWidth(usages), width)) + usages;
 };
 
 /**

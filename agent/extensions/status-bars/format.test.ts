@@ -21,6 +21,8 @@ import {
   renderTokenStats,
   renderTopBar,
   renderRule,
+  LEAN_CTX_MARK,
+  ROUTER_MARK,
   BRANCH_MARK,
   renderBranch,
   contextBar,
@@ -207,6 +209,26 @@ test("the memory mark is its emoji, and the colour is the state", () => {
   // "off" means the plugin is there but its daemon is not: no mark at all. A dim one was
   // indistinguishable from the healthy one on a terminal with a colour emoji font.
   assert.equal(memoryMark(theme, "🧠 agentmemory off"), "");
+});
+
+test("the top bar packs its marks leftwards, in a fixed order", () => {
+  // brain > autorouter > lean-ctx, and an absent mark takes no room: the next one moves
+  // into its place rather than leaving a hole.
+  assert.equal(renderTopBar(theme, { usages: [] }, 30).trim(), "");
+
+  const all = renderTopBar(theme, { memory: "🧠 agentmemory", router: true, leanCtx: true, usages: [] }, 40);
+  assert.match(all, new RegExp(`^\\[accent:🧠\\] \\[accent:${ROUTER_MARK}\\] \\[accent:${LEAN_CTX_MARK}\\] *$`), "left-packed");
+
+  // No brain: the router takes the first column instead of leaving a hole.
+  const onlyRouter = renderTopBar(theme, { router: true, usages: [] }, 20);
+  assert.match(onlyRouter, new RegExp(`^\\[accent:${ROUTER_MARK}\\] *$`));
+
+  const pair = renderTopBar(theme, { router: true, leanCtx: true, usages: [] }, 20);
+  assert.ok(pair.startsWith(`[accent:${ROUTER_MARK}] [accent:${LEAN_CTX_MARK}]`), "the order holds without the brain");
+
+  // The memory mark keeps its own state: published off means no mark at all.
+  const off = renderTopBar(theme, { memory: "🧠 agentmemory off", router: true, usages: [] }, 20);
+  assert.ok(off.startsWith(`[accent:${ROUTER_MARK}]`), "an off memory leaves the router first");
 });
 
 test("the top row has no mark when memory is not working", () => {
