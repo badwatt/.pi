@@ -29,26 +29,41 @@ test("the organization is discovered from the credential", () => {
   assert.equal(extractRadiusOrganization(null), null);
 });
 
-test("the balance is the money that can still be spent, as a balance not a window", () => {
+test("the balance becomes a gauge of what is left, with the money in front of it", () => {
   const usage = extractRadiusBalance(live);
   assert.ok(usage);
-  // `available` is credit minus what in-flight requests already hold.
-  assert.equal(usage.accountBalance?.amount, 8.7196);
-  assert.equal(usage.accountBalance?.unit, "USD");
-  // A prepaid balance has no period, so no lanes and no invented percentages.
+  // `available` is credit minus what in-flight requests already hold: 8.72 of 9.81 held.
+  assert.equal(usage.balanceGauge?.percent, 89);
+  assert.equal(usage.balanceGauge?.label, "$8.72");
+  // A prepaid balance has no period, so no lanes.
   assert.equal(usage.sessionHidden, true);
   assert.equal(usage.weeklyHidden, true);
+  // And no "Available" label: the amount says it.
+  assert.equal(usage.accountBalance, undefined);
   assert.match(usage.notice ?? "", /^Credit 9\.81/);
   assert.match(usage.notice ?? "", /reserved 1\.09$/);
 });
 
 test("a balance with nothing reserved says so by staying quiet", () => {
   const usage = extractRadiusBalance({ balance: { credit_balance: 4, reserved: 0, available: 4 } });
-  assert.equal(usage?.accountBalance?.amount, 4);
+  assert.equal(usage?.balanceGauge?.percent, 100, "nothing spent is a full bar");
+  assert.equal(usage?.balanceGauge?.label, "$4.00");
   assert.equal(usage?.notice, "Credit 4.00");
   // A payload with no balance at all is rejected, not drawn as zero.
   assert.equal(extractRadiusBalance({ ok: true }), null);
   assert.equal(extractRadiusBalance(null), null);
+});
+
+test("the fill is remaining credit, and a spent account is an empty bar", () => {
+  const spent = extractRadiusBalance({ balance: { credit_balance: 10, reserved: 0, available: 0 } });
+  assert.equal(spent?.balanceGauge?.percent, 0, "nothing left is an empty bar, not a full one");
+  // Half spent is half a bar — the number the gauge has to answer at a glance.
+  const half = extractRadiusBalance({ balance: { credit_balance: 10, reserved: 0, available: 5 } });
+  assert.equal(half?.balanceGauge?.percent, 50);
+  // No credit ceiling means no ratio to draw; a full bar is the safe reading, not a red one.
+  const unknown = extractRadiusBalance({ balance: { available: 3 } });
+  assert.equal(unknown?.balanceGauge?.percent, 100);
+  assert.equal(unknown?.balanceGauge?.label, "$3.00");
 });
 
 test("detection needs the provider id and radius.pi.dev", () => {

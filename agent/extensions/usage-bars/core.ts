@@ -70,6 +70,13 @@ export interface UsageData {
   weeklyQuota?: AccountQuota;
   quotaHidden?: boolean;
   accountBalance?: AccountBalance;
+  /**
+   * A prepaid balance as a gauge: how much of the credit is left, and how much that is.
+   *
+   * Not a lane percentage: the lanes count usage against a period, and a balance has no
+   * period — it is money, and the bar shows how much of it survives.
+   */
+  balanceGauge?: { percent: number; label: string };
   accountBalanceDetails?: AccountBalance[];
   accountUsage?: AccountBalance;
   accountSpend?: AccountSpend;
@@ -1077,6 +1084,23 @@ export function extractRadiusOrganization(payload: unknown): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
+/**
+ * Money as the bar prints it: `$8.72`, or `8.72 EUR` for a currency Intl knows nothing
+ * about. Two decimals, because a balance is read at a glance and the sub-cent digits of
+ * `formatFinancialAmount` are noise in a footer.
+ */
+export function compactMoney(amount: number, unit: string): string {
+  const rounded = Math.round(amount * 100) / 100;
+  if (/^[A-Z]{3}$/.test(unit)) {
+    try {
+      return new Intl.NumberFormat("en-US", { style: "currency", currency: unit }).format(rounded);
+    } catch {
+      // An unknown ISO code: fall through to the plain form.
+    }
+  }
+  return `${rounded.toFixed(2)} ${unit}`;
+}
+
 export function extractRadiusBalance(payload: unknown): UsageData | null {
   const root = asObject(payload);
   const balance = asObject(root?.balance);
@@ -1087,6 +1111,10 @@ export function extractRadiusBalance(payload: unknown): UsageData | null {
   if (available === null && credit === null) return null;
   const unit = typeof root?.currency === "string" && root.currency ? root.currency : "USD";
   const spend = available ?? credit ?? 0;
+  // How much of the credit survives: full means untouched, empty means spent. The ceiling is
+  // `credit_balance`, the money the account holds; `available` is what in-flight requests have
+  // not reserved yet.
+  const percent = credit !== null && credit > 0 ? clampPercent((spend / credit) * 100) : 100;
   const note = [
     `Credit ${credit === null ? "?" : credit.toFixed(2)}`,
     reserved === null || reserved === 0 ? null : `reserved ${reserved.toFixed(2)}`,
@@ -1096,9 +1124,9 @@ export function extractRadiusBalance(payload: unknown): UsageData | null {
     weekly: 0,
     sessionHidden: true,
     weeklyHidden: true,
-    // No windows: a prepaid balance has no period. The bar shows it as money, which is what
-    // the provider actually meters.
-    accountBalance: { amount: spend, unit, label: "Available" },
+    // No windows: a prepaid balance has no period. The gauge shows the money left, with the
+    // amount in front of it, which is what the provider actually meters.
+    balanceGauge: { percent, label: compactMoney(spend, unit) },
     notice: note,
   };
 }

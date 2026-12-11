@@ -57,6 +57,9 @@ import {
 export { XAI_MANAGEMENT_PROVIDER_ID } from "./core.js";
 
 const POLL_INTERVAL_MS = 2 * 60 * 1000;
+/** Remaining-credit thresholds for a balance gauge: healthy, then low, then nearly spent. */
+const BALANCE_HEALTHY = 50;
+const BALANCE_LOW = 20;
 const EXTENSION_ID = "@hk_net/pi-usage-bars";
 const STATUS_KEY = EXTENSION_ID;
 const USAGE_UPDATE_EVENT = `${EXTENSION_ID}:update`;
@@ -554,17 +557,24 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     return theme.fg(colorForPercent(clampPercent(value)), formatPercent(value));
   };
 
-  const renderBar = (theme: Theme, value: number) => {
+  const renderBar = (theme: Theme, value: number, color?: string) => {
     const percent = clampPercent(value);
     // Same gauge as pi-ollama-cloud, so every provider's bar reads alike: ten
     // cells between edge markers, filled from the left.
     const width = 10;
     const filled = Math.min(Math.max(Math.floor(percent / 10), 0), width);
-    return theme.fg(colorForPercent(percent), "▕") +
-      theme.fg(colorForPercent(percent), "█".repeat(filled)) +
+    // A caller may name the colour: a balance bar is read the other way round — full is good,
+    // empty is bad — so `colorForPercent` (which treats high as alarming) would invert it.
+    const tone = color ?? colorForPercent(percent);
+    return theme.fg(tone, "▕") +
+      theme.fg(tone, "█".repeat(filled)) +
       theme.fg("dim", "░".repeat(width - filled)) +
-      theme.fg(colorForPercent(percent), "▏");
+      theme.fg(tone, "▏");
   };
+
+  /** A balance reads as remaining, not as spent: full credit is green, a low one is red. */
+  const balanceColor = (remaining: number): "success" | "warning" | "error" =>
+    remaining >= BALANCE_HEALTHY ? "success" : remaining >= BALANCE_LOW ? "warning" : "error";
 
   function updateStatus(): void {
     const ctx = currentContext;
@@ -633,6 +643,14 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
       quotaLanes.push(
         theme.fg("muted", "30d ") + renderBar(theme, data.monthly) + " " + renderPercent(theme, data.monthly),
       );
+    }
+    // A prepaid balance: the amount, then how much of the credit it represents. No label —
+    // "Available" said in eight characters what the money already says, and the gauge answers
+    // "how much is left" on its own.
+    if (data.balanceGauge) {
+      const gauge = data.balanceGauge;
+      const tone = balanceColor(gauge.percent);
+      quotaLanes.push(theme.fg(tone, gauge.label) + " " + renderBar(theme, gauge.percent, tone));
     }
     const status =
       quotaLanes.join(" ") +
