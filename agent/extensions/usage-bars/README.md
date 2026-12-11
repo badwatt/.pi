@@ -24,6 +24,16 @@ which upstream does not have.
 | Both providers in `PROVIDERS`, their labels, their dispatch cases, the `30d` lane and the panel's monthly row | `index.ts` |
 | `tests/opencode-go.test.ts`, `tests/ollama-cloud.test.ts` | new |
 
+**Radius** is the odd one out: it is a prepaid **balance**, not a rate window. Its balance
+endpoint wants an organization id, so the read is two steps — list the organizations the
+credential can see, then read the first one's `billing/balance`. The number shown is
+`available` (credit minus what in-flight requests already hold), with credit and reserved in
+the notice line; both lanes are hidden, because a prepaid balance has no period and an
+invented percentage would be a lie. The organization id is cached per process and forgotten
+on a 404, so a moved organization recovers on the next poll instead of erroring for the rest
+of the session. Its own protocol: `GET https://radius.pi.dev/v1/organizations`, then
+`GET …/v1/organizations/{id}/billing/balance` with the Pi credential as a bearer token.
+
 Ollama Cloud reports `remaining_percent`, so its numbers are inverted into used —
 `clamp(round(100 - remaining))`, and a non-finite value counts as spent, which is
 what `pi-ollama-cloud` does. A plan with no windows at all falls back to its balance

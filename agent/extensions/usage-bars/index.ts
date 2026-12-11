@@ -31,6 +31,7 @@ import {
   fetchMoonshotBalance,
   fetchOllamaCloudUsage,
   fetchOpenCodeGoUsage,
+  fetchRadiusUsage,
   fetchOpenRouterUsage,
   fetchVercelCredits,
   fetchXaiUsage,
@@ -78,6 +79,7 @@ const PROVIDERS: readonly ProviderKey[] = [
   "xai",
   "opencode-go",
   "ollama-cloud",
+  "radius",
 ];
 
 const PROVIDER_LABELS: Record<ProviderKey, string> = {
@@ -98,6 +100,7 @@ const PROVIDER_LABELS: Record<ProviderKey, string> = {
   xai: "xAI",
   "opencode-go": "OpenCode Go",
   "ollama-cloud": "Ollama Cloud",
+  radius: "Radius",
 };
 
 function formatAccountBalance(balance: AccountBalance): string {
@@ -783,6 +786,7 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
       case "xai": return fetchXaiUsage(token, config);
       case "opencode-go": return fetchOpenCodeGoUsage(token, config);
       case "ollama-cloud": return fetchOllamaCloudUsage(token, config);
+      case "radius": return fetchRadiusUsage(token, config);
     }
   }
 

@@ -19,7 +19,8 @@ export type ProviderKey =
   | "fireworks"
   | "xai"
   | "opencode-go"
-  | "ollama-cloud";
+  | "ollama-cloud"
+  | "radius";
 export type PiProviderId =
   | "openai-codex"
   | "anthropic"
@@ -37,7 +38,8 @@ export type PiProviderId =
   | "fireworks"
   | "pi-usage-bars-xai-management"
   | "opencode-go"
-  | "ollama-cloud";
+  | "ollama-cloud"
+  | "radius";
 
 export interface AccountBalance {
   amount: number;
@@ -120,6 +122,7 @@ export interface UsageEndpoints {
   xaiManagementApi: string;
   opencodeGo: string;
   ollamaCloud: string;
+  radius: string;
 }
 
 export interface HeadersLike {
@@ -240,6 +243,14 @@ export const DEFAULT_OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/zen/go/v1
  * direction every other provider reports.
  */
 export const DEFAULT_OLLAMA_CLOUD_USAGE_ENDPOINT = "https://ollama.com/api/balance";
+/**
+ * Radius's organization list, the first call of a two-step read.
+ *
+ * Radius bills the organization, not the key, and the balance endpoint wants an
+ * organization id — so the id is discovered from this list rather than configured. The
+ * organization is cached per session: it does not change.
+ */
+export const DEFAULT_RADIUS_ORGANIZATIONS_ENDPOINT = "https://radius.pi.dev/v1/organizations";
 export const XAI_MANAGEMENT_PROVIDER_ID = "pi-usage-bars-xai-management";
 
 export function resolveUsageEndpoints(env: NodeJS.ProcessEnv = process.env): UsageEndpoints {
@@ -268,6 +279,7 @@ export function resolveUsageEndpoints(env: NodeJS.ProcessEnv = process.env): Usa
     xaiManagementApi: configured(env.PI_XAI_MANAGEMENT_API_ENDPOINT, DEFAULT_XAI_MANAGEMENT_API_ENDPOINT),
     opencodeGo: configured(env.PI_OPENCODE_GO_USAGE_ENDPOINT, DEFAULT_OPENCODE_GO_USAGE_ENDPOINT),
     ollamaCloud: configured(env.PI_OLLAMA_CLOUD_USAGE_ENDPOINT, DEFAULT_OLLAMA_CLOUD_USAGE_ENDPOINT),
+    radius: configured(env.PI_RADIUS_USAGE_ENDPOINT, DEFAULT_RADIUS_ORGANIZATIONS_ENDPOINT),
   };
 }
 
@@ -1043,6 +1055,80 @@ export async function fetchOllamaCloudUsage(token: string, config: FetchConfig =
   };
 }
 
+/**
+ * Radius bills an organization, not a key.
+ *
+ * The balance endpoint wants an organization id, so the read is two steps: list the
+ * organizations the credential can see, then read the first one's balance. Radius returns
+ * credit, reserved and available; **available** is what can still be spent, and it is the
+ * number worth showing — credit minus what in-flight requests already hold.
+ *
+ * The id is cached per process: a credential belongs to one organization in practice, and
+ * re-listing on every poll would double the requests for no gain.
+ */
+let radiusOrganization: string | null = null;
+
+export function extractRadiusOrganization(payload: unknown): string | null {
+  const root = asObject(payload);
+  const orgs = Array.isArray(root?.organizations) ? root.organizations : undefined;
+  if (!orgs?.length) return null;
+  const first = asObject(orgs[0]);
+  const id = first?.id;
+  return typeof id === "string" && id ? id : null;
+}
+
+export function extractRadiusBalance(payload: unknown): UsageData | null {
+  const root = asObject(payload);
+  const balance = asObject(root?.balance);
+  if (!balance) return null;
+  const available = readNumber(balance.available);
+  const credit = readNumber(balance.credit_balance);
+  const reserved = readNumber(balance.reserved);
+  if (available === null && credit === null) return null;
+  const unit = typeof root?.currency === "string" && root.currency ? root.currency : "USD";
+  const spend = available ?? credit ?? 0;
+  const note = [
+    `Credit ${credit === null ? "?" : credit.toFixed(2)}`,
+    reserved === null || reserved === 0 ? null : `reserved ${reserved.toFixed(2)}`,
+  ].filter(Boolean).join(" · ");
+  return {
+    session: 0,
+    weekly: 0,
+    sessionHidden: true,
+    weeklyHidden: true,
+    // No windows: a prepaid balance has no period. The bar shows it as money, which is what
+    // the provider actually meters.
+    accountBalance: { amount: spend, unit, label: "Available" },
+    notice: note,
+  };
+}
+
+export async function fetchRadiusUsage(token: string, config: FetchConfig = {}): Promise<UsageData> {
+  const endpoints = config.endpoints ?? resolveUsageEndpoints(config.env);
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+
+  if (!radiusOrganization) {
+    const list = await requestJson(endpoints.radius, { headers }, config);
+    if (!list.ok) return { session: 0, weekly: 0, error: list.error };
+    radiusOrganization = extractRadiusOrganization(list.data);
+    if (!radiusOrganization) return { session: 0, weekly: 0, error: "no organization on this credential" };
+  }
+
+  const base = endpoints.radius.replace(/\/v1\/organizations\/?$/, "");
+  const balance = await requestJson(
+    `${base}/v1/organizations/${encodeURIComponent(radiusOrganization)}/billing/balance`,
+    { headers },
+    config,
+  );
+  if (!balance.ok) {
+    // A stale cached id is the one thing worth recovering from: forget it and let the next
+    // poll discover it again, rather than reporting an error for the rest of the session.
+    if (balance.status === 404) radiusOrganization = null;
+    return { session: 0, weekly: 0, error: balance.error };
+  }
+  return extractRadiusBalance(balance.data) ?? { session: 0, weekly: 0, error: "unrecognized response shape" };
+}
+
 interface MiniMaxWindow {  percent: number;
   resetsAt?: string;
   quota?: AccountQuota;
@@ -1789,6 +1875,7 @@ const PROVIDER_HOSTS: Record<ProviderKey, readonly string[]> = {
   xai: ["api.x.ai"],
   "opencode-go": ["opencode.ai"],
   "ollama-cloud": ["ollama.com"],
+  radius: ["radius.pi.dev"],
 };
 
 // Providers that also serve documented regional subdomains, such as
@@ -1868,6 +1955,7 @@ function providerFromId(providerId: string | undefined): ProviderKey | null {
     case "xai": return "xai";
     case "opencode-go": return "opencode-go";
     case "ollama-cloud": return "ollama-cloud";
+    case "radius": return "radius";
     default: return null;
   }
 }
@@ -1891,6 +1979,7 @@ export function providerToPiProviderId(provider: ProviderKey): PiProviderId {
     case "xai": return XAI_MANAGEMENT_PROVIDER_ID;
     case "opencode-go": return "opencode-go";
     case "ollama-cloud": return "ollama-cloud";
+    case "radius": return "radius";
   }
 }
 
@@ -1970,6 +2059,7 @@ export async function fetchAllUsages(
     xai: null,
     "opencode-go": null,
     "ollama-cloud": null,
+    radius: null,
   };
   const tasks: Promise<void>[] = [];
 
@@ -2014,6 +2104,7 @@ export async function fetchAllUsages(
   if (tokens["ollama-cloud"]) {
     assign("ollama-cloud", fetchOllamaCloudUsage(tokens["ollama-cloud"], { ...config, endpoints }));
   }
+  if (tokens.radius) assign("radius", fetchRadiusUsage(tokens.radius, { ...config, endpoints }));
 
   await Promise.all(tasks);
 
