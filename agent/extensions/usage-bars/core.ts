@@ -71,6 +71,14 @@ export interface UsageData {
   quotaHidden?: boolean;
   accountBalance?: AccountBalance;
   /**
+   * Money left, printed bare: `$8.72`.
+   *
+   * `accountBalance` is a labelled row — `lifetime · $12.00` — and printing one with an empty
+   * label produced a stray separator and five decimals of noise in the footer. A prepaid
+   * balance has no label to give, so it gets its own field and two decimals.
+   */
+  balanceMoney?: { amount: number; unit: string };
+  /**
    * A prepaid balance as a gauge: how much of the credit is spent, and how much is left.
    *
    * Not a lane percentage: the lanes count usage against a period, and a balance has no
@@ -1173,7 +1181,7 @@ export function extractRadiusBalance(payload: unknown): UsageData | null {
     weeklyHidden: true,
     // No windows: a prepaid balance has no period. The money is the whole answer here — the
     // bar is added by the budget read below, because a percentage needs a limit someone set.
-    accountBalance: { amount: spend, unit, label: "" },
+    balanceMoney: { amount: spend, unit },
     notice: note,
   };
 }
@@ -1215,7 +1223,10 @@ export async function fetchRadiusUsage(token: string, config: FetchConfig = {}):
     if (gauge) {
       return {
         ...usage,
-        balanceGauge: { percent: gauge.percent, label: compactMoney(usage.accountBalance?.amount ?? 0, usage.accountBalance?.unit ?? "USD") },
+        balanceGauge: {
+          percent: gauge.percent,
+          label: compactMoney(usage.balanceMoney?.amount ?? 0, usage.balanceMoney?.unit ?? "USD"),
+        },
         notice: [usage.notice, gauge.note].filter(Boolean).join(" · "),
       };
     }

@@ -31,7 +31,9 @@ credential can see, then read the first one's `billing/balance`. The money is th
 not money spent: a percentage built from it would move backwards on a top-up and call a
 reservation "spend".
 
-A bar appears only when the organization has a **Radius budget**, which is the one honest
+It prints as bare money — `$8.72`, no label and no separator — because a prepaid balance has
+no label to give: an empty one produced ` · $8.7196` in the footer, stray dots and cents of
+noise. A bar appears only when the organization has a **Radius budget**, which is the one honest
 denominator — `budgets/usage` reports `used` against `limit` per period. Then the amount
 stays in front and the bar fills as the budget is spent, with the same colour rule as every
 lane (green, amber past 70%, red past 90%). The fullest budget is the one shown, a monthly

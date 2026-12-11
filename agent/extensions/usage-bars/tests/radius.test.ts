@@ -36,8 +36,9 @@ test("the balance is money, and no bar: the endpoint gives no denominator", () =
   // `credit - available` is 1.09, which the payload also calls `reserved`: that is money held
   // by in-flight requests, not money spent. A percentage needs a limit, so there is no bar.
   assert.equal(usage.balanceGauge, undefined);
-  assert.equal(usage.accountBalance?.amount, 8.7196);
-  assert.equal(usage.accountBalance?.label, "", "no \"Available\" label: the amount says it");
+  // Bare money: no label, so no stray separator, and compacted to cents.
+  assert.deepEqual(usage.balanceMoney, { amount: 8.7196, unit: "USD" });
+  assert.equal(usage.accountBalance, undefined, "a labelled row would print \" · $8.7196\"");
   // A prepaid balance has no period, so no lanes.
   assert.equal(usage.sessionHidden, true);
   assert.equal(usage.weeklyHidden, true);
@@ -48,7 +49,7 @@ test("the balance is money, and no bar: the endpoint gives no denominator", () =
 test("a balance with nothing reserved says so by staying quiet", () => {
   const usage = extractRadiusBalance({ balance: { credit_balance: 4, reserved: 0, available: 4 } });
   assert.equal(usage?.notice, "Credit 4.00");
-  assert.equal(usage?.accountBalance?.amount, 4);
+  assert.equal(usage?.balanceMoney?.amount, 4);
   // A payload with no balance at all is rejected, not drawn as zero.
   assert.equal(extractRadiusBalance({ ok: true }), null);
   assert.equal(extractRadiusBalance(null), null);

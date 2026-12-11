@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {
   clampPercent,
+  compactMoney,
   colorForPercent,
   detectProviderRoute,
   fetchAllUsages,
@@ -639,6 +640,11 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     // A prepaid balance: the amount, then how much of the credit it represents. No label —
     // "Available" said in eight characters what the money already says, and the gauge answers
     // "how much is left" on its own.
+    if (data.balanceMoney && !data.balanceGauge) {
+      // Bare money, no label and no separator of its own: it reads as one value, the way the
+      // other providers read as one gauge.
+      quotaLanes.push(theme.fg("accent", compactMoney(data.balanceMoney.amount, data.balanceMoney.unit)));
+    }
     if (data.balanceGauge) {
       // Same direction and same colour rule as the lanes: the bar fills as the money is spent.
       const gauge = data.balanceGauge;
