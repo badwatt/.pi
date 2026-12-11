@@ -71,7 +71,7 @@ export interface UsageData {
   quotaHidden?: boolean;
   accountBalance?: AccountBalance;
   /**
-   * A prepaid balance as a gauge: how much of the credit is left, and how much that is.
+   * A prepaid balance as a gauge: how much of the credit is spent, and how much is left.
    *
    * Not a lane percentage: the lanes count usage against a period, and a balance has no
    * period — it is money, and the bar shows how much of it survives.
@@ -1111,10 +1111,10 @@ export function extractRadiusBalance(payload: unknown): UsageData | null {
   if (available === null && credit === null) return null;
   const unit = typeof root?.currency === "string" && root.currency ? root.currency : "USD";
   const spend = available ?? credit ?? 0;
-  // How much of the credit survives: full means untouched, empty means spent. The ceiling is
-  // `credit_balance`, the money the account holds; `available` is what in-flight requests have
-  // not reserved yet.
-  const percent = credit !== null && credit > 0 ? clampPercent((spend / credit) * 100) : 100;
+  // What was spent, against the credit the account holds: an untouched balance is an empty
+  // bar and a drained one is full, the same direction as every other provider here — so the
+  // colour means the same thing everywhere (high is bad) and needs no special case.
+  const percent = credit !== null && credit > 0 ? clampPercent(((credit - spend) / credit) * 100) : 0;
   const note = [
     `Credit ${credit === null ? "?" : credit.toFixed(2)}`,
     reserved === null || reserved === 0 ? null : `reserved ${reserved.toFixed(2)}`,
