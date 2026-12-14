@@ -11,13 +11,7 @@
     "lean-ctx": {
       "type": "stdio",
       "command": "lean-ctx",
-      "args": [],
-      "description": "Local context, shell, and file tools via lean-ctx",
-      "toolExposure": {
-        "ctx_shell": "direct",
-        "ctx_read": "direct",
-        "ctx_patch": "direct"
-      }
+      "args": []
     },
     "radius": {
       "url": "https://radius.pi.dev/mcp",
