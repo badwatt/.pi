@@ -1,4 +1,4 @@
-# env-settings
+# envars
 
 Applies environment variables from `settings.json` to `process.env` so extensions can be configured from the same file.
 
@@ -29,5 +29,5 @@ No commands — enable/disable like any other extension.
 ## Tests
 
 ```sh
-node --test agent/extensions/env-settings/tests/env.test.ts
+node --test agent/extensions/envars/tests/env.test.ts
 ```

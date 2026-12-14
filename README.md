@@ -19,7 +19,7 @@ npm i -g @earendil-works/pi-coding-agent
 | [ollama-clef](agent/extensions/ollama-clef/) | Registers Ollama Cloud's Clef (`clef:27b`) as a Pi decision model, usable as the ShiftRouter judge | — |
 | [ask-user-question](agent/extensions/ask-user-question/) | Native questionnaire tool: one to four questions, each with two to four authored options plus a free-text row, so the model asks for a decision instead of guessing. Copied from gentle-pi (MIT), with `typebox` replaced by a plain JSON Schema because it is not resolvable from an extension directory | `ask_user_question` (tool) |
 | [usage](agent/extensions/usage/) | Footer quota/balance/spend bars and a `/usage` panel for the active provider, drawn as `5h ▕████░░░░░░▏ 42% · 7d ▕█░░░░░░░░░▏ 12% · 30d …` (ten cells between `▕ ▏`, like `pi-ollama-cloud`; resets live in `/usage`). Vendored from `@hk_net/pi-usage-bars` 0.8.0 (MIT) so it can be edited, plus **OpenCode Go** support (`opencode-go`) from OpenCode's own usage endpoint, including its 30-day window | `/usage` |
-| [env-settings](agent/extensions/env-settings/) | Loads environment variables from `settings.json` `env` into `process.env` so extensions can be configured there | — |
+| [envars](agent/extensions/envars/) | Loads environment variables from `settings.json` `env` into `process.env` so extensions can be configured there | — |
 | [extension-settings](agent/utils/extension-settings/) | Shared utility module for persisting extension state in `settings.json` | — |
 
 ## Packages
@@ -50,7 +50,7 @@ Installed from [`settings.json`](agent/settings.json) `packages` array:
 
 ### Environment variables
 
-Top-level `env` object in [`settings.json`](agent/settings.json). String values are copied to `process.env` when the `env-settings` extension loads, so later extensions and runtime code see them. See [env-settings](agent/extensions/env-settings/README.md).
+Top-level `env` object in [`settings.json`](agent/settings.json). String, number, and boolean values are copied to `process.env` when the `envars` extension loads, so later extensions and runtime code see them. See [envars](agent/extensions/envars/README.md).
 
 ```json
 {

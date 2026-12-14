@@ -1,7 +1,7 @@
 /**
- * Unit tests for env-settings.
+ * Unit tests for envars.
  *
- * Run with: node --test agent/extensions/env-settings/tests/env.test.ts
+ * Run with: node --test agent/extensions/envars/tests/env.test.ts
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -43,7 +43,7 @@ test("applySettingsEnv ignores null, arrays, and objects", () => {
 });
 
 test("readSettingsEnv parses env and ignores missing file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "env-settings-"));
+  const dir = mkdtempSync(join(tmpdir(), "envars-"));
   assert.equal(readSettingsEnv(join(dir, "missing.json")), undefined);
   const path = join(dir, "settings.json");
   writeFileSync(path, JSON.stringify({ env: { FOO: "1" } }));

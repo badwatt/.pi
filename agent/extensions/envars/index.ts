@@ -1,5 +1,5 @@
 /**
- * env-settings — apply environment variables from settings.json.
+ * envars — apply environment variables from settings.json.
  *
  * Configure in settings.json:
  *   "env": { "PI_OLLAMA_WEB_TOOLS": "1" }
