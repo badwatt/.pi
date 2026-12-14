@@ -1,4 +1,12 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+
+/** Expand a leading `~` or `~/` to the user's home directory. */
+export function expandHome(value: string): string {
+  if (value === "~") return homedir();
+  if (value.startsWith("~/")) return homedir() + value.slice(1);
+  return value;
+}
 
 /** Copy scalar values (string, number, boolean) from the settings `env` object into `target`. */
 export function applySettingsEnv(raw: unknown, target: NodeJS.ProcessEnv = process.env): void {
@@ -8,7 +16,7 @@ export function applySettingsEnv(raw: unknown, target: NodeJS.ProcessEnv = proce
       console.warn(`[envars] ignoring env.${name}: expected a string, number, or boolean`);
       continue;
     }
-    target[name] = String(value);
+    target[name] = expandHome(String(value));
   }
 }
 

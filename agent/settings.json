@@ -23,6 +23,8 @@
     "npm:pi-lean-ctx"
   ],
   "env": {
+    "FFF_FRECENCY_DB": "~/.pi/agent/extensions/fff/frecency",
+    "FFF_HISTORY_DB": "~/.pi/agent/extensions/fff/history",
     "FFF_WARN_HOME_SCAN": false,
     "PI_OLLAMA_WEB_TOOLS": true
   },

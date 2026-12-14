@@ -14,7 +14,7 @@ Add a top-level `env` object to `~/.pi/agent/settings.json`:
 }
 ```
 
-Values may be strings, numbers, or booleans; they are converted to strings. `null`, arrays, and objects are ignored with a console warning.
+Values may be strings, numbers, or booleans; they are converted to strings. A leading `~` or `~/` in a string value expands to the user's home directory. `null`, arrays, and objects are ignored with a console warning.
 
 ## Behaviour and limits
 

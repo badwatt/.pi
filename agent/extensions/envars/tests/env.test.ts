@@ -5,10 +5,10 @@
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { applySettingsEnv, readSettingsEnv } from "../env.ts";
+import { applySettingsEnv, expandHome, readSettingsEnv } from "../env.ts";
 
 test("applySettingsEnv sets string values", () => {
   const target: NodeJS.ProcessEnv = {};
@@ -48,6 +48,20 @@ test("readSettingsEnv parses env and ignores missing file", () => {
   const path = join(dir, "settings.json");
   writeFileSync(path, JSON.stringify({ env: { FOO: "1" } }));
   assert.deepEqual(readSettingsEnv(path), { FOO: "1" });
+});
+
+test("expandHome expands a leading tilde only", () => {
+  const home = homedir();
+  assert.equal(expandHome("~"), home);
+  assert.equal(expandHome("~/a/b"), join(home, "a", "b"));
+  assert.equal(expandHome("/abs/~x"), "/abs/~x");
+  assert.equal(expandHome("plain"), "plain");
+});
+
+test("applySettingsEnv expands tilde in values", () => {
+  const target: NodeJS.ProcessEnv = {};
+  applySettingsEnv({ P: "~/data" }, target);
+  assert.equal(target.P, join(homedir(), "data"));
 });
 
 test("applySettingsEnv ignores missing or non-object env", () => {

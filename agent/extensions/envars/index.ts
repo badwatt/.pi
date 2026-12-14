@@ -5,6 +5,7 @@
  *   "env": { "PI_OLLAMA_WEB_TOOLS": "1" }
  *
  * Values may be strings, numbers, or booleans; other JSON types are ignored with a warning.
+ * A leading `~` or `~/` in a string value expands to the user's home directory.
  * Applied during extension load, so variables are visible to extensions
  * loaded after this one and to code that reads process.env at runtime.
  * Pi core startup variables (provider API keys, PI_OFFLINE, ...) are read
