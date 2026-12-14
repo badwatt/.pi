@@ -23,8 +23,8 @@
     "npm:pi-lean-ctx"
   ],
   "env": {
-    "FFF_WARN_HOME_SCAN": 0,
-    "PI_OLLAMA_WEB_TOOLS": 1
+    "FFF_WARN_HOME_SCAN": false,
+    "PI_OLLAMA_WEB_TOOLS": true
   },
   "extensionSettings": {
     "notifications": true,
