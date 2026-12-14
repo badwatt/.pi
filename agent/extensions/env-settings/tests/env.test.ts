@@ -4,10 +4,10 @@
  * Run with: node --test agent/extensions/env-settings/tests/env.test.ts
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { test } from "node:test";
 import { applySettingsEnv, readSettingsEnv } from "../env.ts";
 
 test("applySettingsEnv sets string values", () => {
@@ -16,24 +16,30 @@ test("applySettingsEnv sets string values", () => {
   assert.deepEqual(target, { PI_OLLAMA_WEB_TOOLS: "1", FOO: "" });
 });
 
+test("applySettingsEnv stringifies number and boolean values", () => {
+  const target: NodeJS.ProcessEnv = {};
+  applySettingsEnv({ N: 42, F: false, T: true }, target);
+  assert.deepEqual(target, { N: "42", F: "false", T: "true" });
+});
+
 test("applySettingsEnv overrides existing values", () => {
   const target: NodeJS.ProcessEnv = { FOO: "shell" };
   applySettingsEnv({ FOO: "settings" }, target);
   assert.equal(target.FOO, "settings");
 });
 
-test("applySettingsEnv ignores non-string values", () => {
+test("applySettingsEnv ignores null, arrays, and objects", () => {
   const target: NodeJS.ProcessEnv = { KEEP: "yes" };
   const origWarn = console.warn;
   const warnings: unknown[] = [];
   console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
   try {
-    applySettingsEnv({ A: 1, B: true, C: null, D: ["x"] }, target);
+    applySettingsEnv({ A: null, B: ["x"], C: { d: 1 } }, target);
   } finally {
     console.warn = origWarn;
   }
   assert.deepEqual(target, { KEEP: "yes" });
-  assert.equal(warnings.length, 4);
+  assert.equal(warnings.length, 3);
 });
 
 test("readSettingsEnv parses env and ignores missing file", () => {

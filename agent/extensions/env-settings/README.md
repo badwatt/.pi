@@ -14,7 +14,7 @@ Add a top-level `env` object to `~/.pi/agent/settings.json`:
 }
 ```
 
-Values must be strings. Non-string values are ignored with a console warning.
+Values may be strings, numbers, or booleans; they are converted to strings. `null`, arrays, and objects are ignored with a console warning.
 
 ## Behaviour and limits
 

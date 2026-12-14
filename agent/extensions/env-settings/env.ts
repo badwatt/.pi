@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 
-/** Copy string values from the settings `env` object into `target`. */
+/** Copy scalar values (string, number, boolean) from the settings `env` object into `target`. */
 export function applySettingsEnv(raw: unknown, target: NodeJS.ProcessEnv = process.env): void {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return;
   for (const [name, value] of Object.entries(raw)) {
-    if (typeof value !== "string") {
-      console.warn(`[env-settings] ignoring env.${name}: expected a string`);
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+      console.warn(`[env-settings] ignoring env.${name}: expected a string, number, or boolean`);
       continue;
     }
-    target[name] = value;
+    target[name] = String(value);
   }
 }
 

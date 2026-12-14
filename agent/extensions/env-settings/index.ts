@@ -4,7 +4,7 @@
  * Configure in settings.json:
  *   "env": { "PI_OLLAMA_WEB_TOOLS": "1" }
  *
- * Values must be strings; other JSON types are ignored with a warning.
+ * Values may be strings, numbers, or booleans; other JSON types are ignored with a warning.
  * Applied during extension load, so variables are visible to extensions
  * loaded after this one and to code that reads process.env at runtime.
  * Pi core startup variables (provider API keys, PI_OFFLINE, ...) are read
