@@ -24,55 +24,11 @@
  * Only models with "tools" capability are registered.
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig, resolveWebToolsEnv } from "./config.js";
 import { GENERATED_MODELS } from "./models.generated.js";
 import { OLLAMA_BASE, isDecisionModel, refreshOllamaCatalog } from "./models.js";
-import { fetchUsage, fetchUsageStats, formatUsage, formatUsageStatusColored, type UsageStats } from "./usage.js";
-import { getCloudApiKey } from "./utils.js";
 import { registerWebFetchTool, registerWebSearchTool } from "./web-tools.js";
-
-/** Guard usage-status refreshes against stale generations and duplicate triggers. */
-export function createUsageStatusRefreshGuard() {
-  let generation = 0;
-  let inFlightGeneration: number | undefined;
-
-  return {
-    invalidate() {
-      generation += 1;
-    },
-    async run(
-      isCurrent: () => boolean,
-      refresh: (stillCurrent: () => boolean) => Promise<string | undefined>,
-      setStatus: (text: string | undefined) => void,
-    ): Promise<void> {
-      if (inFlightGeneration === generation || !isCurrent()) return;
-      const requestGeneration = generation;
-      inFlightGeneration = requestGeneration;
-      try {
-        const text = await refresh(() => generation === requestGeneration && isCurrent());
-        if (generation === requestGeneration && isCurrent()) setStatus(text);
-      } catch {
-        if (generation === requestGeneration && isCurrent()) setStatus(undefined);
-      } finally {
-        if (inFlightGeneration === requestGeneration) inFlightGeneration = undefined;
-      }
-    },
-  };
-}
-
-/** Resolve the new enabled state for /ollama-usage-status from its argument. */
-export function resolveUsageStatusToggle(arg: string, current: boolean): { enabled: boolean; error?: string } {
-  const a = arg.trim().toLowerCase();
-  if (a === "on" || a === "enable") return { enabled: true };
-  if (a === "off" || a === "disable") return { enabled: false };
-  if (a === "") return { enabled: !current };
-  return {
-    enabled: current,
-    error: `Unknown argument "${arg.trim()}". Usage: /ollama-usage-status [on|off|enable|disable]`,
-  };
-}
-
 
 // --- Clef, the decision model -------------------------------------------------------
 //
@@ -286,12 +242,11 @@ export default async function (pi: ExtensionAPI) {
 
   // Config is read once per extension factory invocation (on the first
   // session_start). The factory is re-invoked on /new, /fork, /resume, and
-  // /reload, so runtime toggles (e.g. /ollama-webtools, /ollama-usage-status)
+  // /reload, so runtime toggles (e.g. /ollama-webtools)
   // reset to the config default on each session restart. Restart pi or /reload
   // to pick up config file changes.
   let configLoaded = false;
   let webToolsEnabled = false;
-  let usageStatusEnabled = false;
 
   pi.on("session_start", async (_event, ctx) => {
     if (!configLoaded) {
@@ -301,8 +256,6 @@ export default async function (pi: ExtensionAPI) {
         webToolsEnabled = true;
         ensureWebToolsRegistered();
       }
-      // The status bar is opt-in: enabled only when the config explicitly sets it true.
-      usageStatusEnabled = config.usageStatus === true;
     }
     // On every session start (including resume/fork/new), re-apply the
     // runtime state. Tools may have been unregistered during teardown.
@@ -310,135 +263,6 @@ export default async function (pi: ExtensionAPI) {
       ensureWebToolsRegistered();
       setWebToolsActive(true);
     }
-    // Start the usage status bar when ollama-cloud is the active provider.
-    if (usageStatusEnabled && isOllamaCloud(ctx)) {
-      startUsageStatus(ctx);
-    }
-  });
-
-  // --- Usage Command ---
-
-  pi.registerCommand("ollama-cloud-usage", {
-    description: "Show Ollama Cloud usage limits.",
-    handler: async (_args, ctx) => {
-      const apiKey = await getCloudApiKey(ctx);
-      if (!apiKey) {
-        ctx.ui.notify("No Ollama Cloud API key configured. Set OLLAMA_API_KEY or add to auth.json.", "error");
-        return;
-      }
-      try {
-        const data = await fetchUsage(apiKey);
-        let stats: UsageStats | undefined;
-        let statsError: string | undefined;
-        try {
-          stats = await fetchUsageStats(apiKey);
-        } catch (err) {
-          statsError = err instanceof Error ? err.message : String(err);
-        }
-        ctx.ui.notify(formatUsage(data, stats), "info");
-        if (statsError) {
-          ctx.ui.notify(`Ollama Cloud request statistics unavailable: ${statsError}`, "warning");
-        }
-      } catch (err) {
-        ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
-      }
-    },
-  });
-
-  // --- Usage Status Bar ---
-
-  // Footer status showing live quota while ollama-cloud is the
-  // active provider. Refreshes on a 5-minute timer; agent_end also triggers a
-  // refresh but is throttled to the same cooldown. Quota comes from the
-  // /api/balance endpoint. The quota-bar concept is inspired by
-  // @entelligentsia/pi-ollama-cloud-usage-tracker.
-  const USAGE_STATUS_KEY = "ollama-usage";
-  const USAGE_REFRESH_MS = 5 * 60_000;
-  let usageTimer: ReturnType<typeof setInterval> | null = null;
-  let usageActive = false;
-  const usageRefreshGuard = createUsageStatusRefreshGuard();
-  // Timestamp (ms) of the most recent refresh attempt; gates the agent_end
-  // refresh so it fires at most once per cooldown. Set when a fetch starts, so
-  // a failing endpoint is also throttled, not just a successful one.
-  let lastRefreshAt = 0;
-
-  async function refreshUsageStatus(ctx: ExtensionContext) {
-    await usageRefreshGuard.run(
-      () => usageActive && isOllamaCloud(ctx),
-      async (stillCurrent) => {
-        const apiKey = await getCloudApiKey(ctx);
-        if (!stillCurrent() || !apiKey) return undefined;
-        lastRefreshAt = Date.now();
-        const data = await fetchUsage(apiKey);
-        return formatUsageStatusColored(ctx.ui.theme, data);
-      },
-      (text) => ctx.ui.setStatus(USAGE_STATUS_KEY, text),
-    );
-  }
-
-  function startUsageStatus(ctx: ExtensionContext) {
-    if (usageActive) return;
-    // The status bar is TUI-only; skip the fetch and timer in print/json/rpc.
-    if (ctx.mode !== "tui") return;
-    usageActive = true;
-    refreshUsageStatus(ctx);
-    usageTimer = setInterval(() => refreshUsageStatus(ctx), USAGE_REFRESH_MS);
-  }
-
-  function stopUsageStatus(ctx: ExtensionContext) {
-    usageRefreshGuard.invalidate();
-    usageActive = false;
-    if (usageTimer) {
-      clearInterval(usageTimer);
-      usageTimer = null;
-    }
-    ctx.ui.setStatus(USAGE_STATUS_KEY, undefined);
-  }
-
-  function isOllamaCloud(ctx: ExtensionContext): boolean {
-    return ctx.model?.provider === "ollama-cloud";
-  }
-
-  pi.on("model_select", async (_event, ctx) => {
-    if (usageStatusEnabled && isOllamaCloud(ctx)) {
-      startUsageStatus(ctx);
-    } else {
-      stopUsageStatus(ctx);
-    }
-  });
-
-  pi.on("agent_end", async (_event, ctx) => {
-    // Throttle the after-turn refresh to the same cooldown as the timer so a
-    // burst of turns never exceeds one /api/balance call per 5 minutes.
-    if (usageActive && isOllamaCloud(ctx) && Date.now() - lastRefreshAt >= USAGE_REFRESH_MS) {
-      await refreshUsageStatus(ctx);
-    }
-  });
-
-  pi.on("session_shutdown", async (_event, ctx) => {
-    stopUsageStatus(ctx);
-  });
-
-  pi.registerCommand("ollama-usage-status", {
-    description:
-      "Enable or disable the Ollama Cloud usage status bar. " +
-      "Accepts optional argument: on/off/enable/disable. Without argument, toggles.",
-    handler: async (args, ctx) => {
-      const { enabled, error } = resolveUsageStatusToggle(args, usageStatusEnabled);
-      if (error) {
-        ctx.ui.notify(error, "error");
-        return;
-      }
-      usageStatusEnabled = enabled;
-
-      if (usageStatusEnabled && isOllamaCloud(ctx)) {
-        startUsageStatus(ctx);
-      } else {
-        stopUsageStatus(ctx);
-      }
-
-      ctx.ui.notify(`Ollama Cloud usage status: ${usageStatusEnabled ? "enabled" : "disabled"}`, "info");
-    },
   });
 
   // Only register the runtime toggle command when the env var doesn't force tools off.

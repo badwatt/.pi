@@ -1,8 +1,8 @@
 # ollama-cloud
 
 Ollama Cloud for Chat and for decisions, from one extension and one credential: the chat
-catalog, the Clef decision model, the usage bar, and the `ollama_web_search` /
-`ollama_web_fetch` tools.
+catalog, the Clef decision model, and the `ollama_web_search` /
+`ollama_web_fetch` tools. Usage/quota bars live in the separate `usage` extension.
 
 Vendored from `pi-ollama-cloud` (MIT, LICENSE included) and merged with the former
 `ollama-clef` extension, so `/login` lists **one** Ollama entry instead of two.
@@ -59,7 +59,7 @@ the decision models, whose implementation is keyed by their own api id
 | --- | --- |
 | `index.ts` | `pi-ollama-cloud`'s `index.ts` + the Clef classifier, merged into one registration |
 | `models.ts`, `models.generated.ts`, `limits/pricing/reasoning.generated.ts` | copied; `isDecisionModel`/modelFamily added |
-| `usage.ts`, `config.ts`, `cache.ts`, `utils.ts`, `web-tools.ts`, `thinking-levels.ts` | copied unchanged |
+| `config.ts`, `cache.ts`, `utils.ts`, `web-tools.ts`, `thinking-levels.ts` | copied; usage status/commands removed from `config.ts` |
 | `LICENSE` | MIT, from the package |
 
 Sibling imports use `./x.js` (this repo's convention; pi's bundler maps them to the
