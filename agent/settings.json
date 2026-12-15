@@ -28,7 +28,8 @@
   "env": {
     "FFF_FRECENCY_DB": "~/.pi/agent/extensions/fff/frecency",
     "FFF_HISTORY_DB": "~/.pi/agent/extensions/fff/history",
-    "FFF_WARN_HOME_SCAN": false
+    "FFF_WARN_HOME_SCAN": false,
+    "LEAN_CTX_PI_ENABLE_MCP": false
   },
   "extensionSettings": {
     "notifications": true,
