@@ -55,11 +55,11 @@ In `/autorouter`, select a boss/worker entry and press `e` to cycle through `inh
 
 ## Configuration
 
-`~/.cache/.pi/autorouter/config.json` (or `<cwd>/.pi/autorouter.json`, which wins). `$XDG_CACHE_HOME` is honoured when set. The pre-change location `~/.pi/agent/autorouter.json` is still read as a fallback, and the next save writes the new path.
+`~/.cache/.pi/autorouter/config.json` (or `<cwd>/.pi/autorouter.json`, which wins). `$XDG_CACHE_HOME` is honoured when set. The pre-change location `~/.pi/agent/autorouter.json` is still read as a fallback, and the next save writes the new path. `enabled` defaults to `false`; enable per session with `/autorouter on` or `Ctrl+Shift+R`.
 
 ```json
 {
-  "enabled": true,
+  "enabled": false,
   "boss":   { "models": [{ "provider": "openai-codex", "model": "gpt-6.2-astra", "priority": 1 }] },
   "worker": { "models": [{ "provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1017", "priority": 1 }] },
   "reviewer": { "models": [{ "provider": "openrouter", "model": "anthropic/claude-haiku", "priority": 1 }] },

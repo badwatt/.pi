@@ -30,7 +30,7 @@ const CACHE_HOME = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
 export const AUTOROUTER_DIR = join(CACHE_HOME, ".pi", "autorouter");
 
 export const DEFAULT_CONFIG: AutoConfig = {
-  enabled: true,
+  enabled: false,
   boss: { models: [] },
   worker: { models: [] },
   routing: {
