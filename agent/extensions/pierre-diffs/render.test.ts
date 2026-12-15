@@ -64,6 +64,7 @@ const fakeRenderer = (ansi = false, overrides: Partial<Renderer<string>> = {}): 
 
 const CONFIG: DiffOptions = {
   enabled: true,
+  toolDiffs: true,
   diffStyle: "unified",
   diffIndicators: "bars",
   lineDiffType: "none",

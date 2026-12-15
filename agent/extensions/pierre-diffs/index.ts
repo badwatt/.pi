@@ -251,7 +251,7 @@ const modelFor = (
 /** Everything `linesFor` needs beyond the model, the width and the config. */
 interface RenderOptions {
   note?: string;
-  fileHeader?: (file: string) => string;
+  fileHeader?: (file: DiffFile) => string;
 }
 
 /**

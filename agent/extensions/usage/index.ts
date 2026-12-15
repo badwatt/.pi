@@ -538,6 +538,9 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
     vercel: null,
     fireworks: null,
     xai: null,
+    "opencode-go": null,
+    "ollama-cloud": null,
+    radius: null,
     activeProvider: null,
     activeCredential: "provider",
     activeModel: undefined,
@@ -817,6 +820,9 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
       case "opencode-go": return fetchOpenCodeGoUsage(token, config);
       case "ollama-cloud": return fetchOllamaCloudUsage(token, config);
       case "radius": return fetchRadiusUsage(token, config);
+      // Exhaustive over ProviderKey; the default is a runtime net for a provider added to the
+      // union but not here, which would otherwise resolve the switch to `undefined`.
+      default: return Promise.reject(new Error(`no usage fetcher for provider ${String(provider)}`));
     }
   }
 
@@ -914,17 +920,20 @@ export default function (pi: ExtensionAPI, dependencies: UsageBarsDependencies =
 
     if (pi.getFlag("usage") === true) {
       const provider = state.activeProvider;
-      if (!provider) {
-        console.log(JSON.stringify({ extension: EXTENSION_ID, status: "unsupported", provider: ctx.model?.provider }));
-      } else {
+      if (provider) {
         await fetchProvider(ctx, provider, sessionController.signal, state.activeCredential);
         const data = state[provider];
+        let status = "ok";
+        if (data === null) status = "unconfigured";
+        else if (data.error) status = "error";
         console.log(JSON.stringify({
           extension: EXTENSION_ID,
           provider,
-          status: !data ? "unconfigured" : data.error ? "error" : "ok",
+          status,
           ...(data ?? {}),
         }));
+      } else {
+        console.log(JSON.stringify({ extension: EXTENSION_ID, status: "unsupported", provider: ctx.model?.provider }));
       }
       ctx.shutdown();
       return;

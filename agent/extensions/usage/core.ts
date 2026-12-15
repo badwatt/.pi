@@ -2115,6 +2115,8 @@ export function providerToPiProviderId(provider: ProviderKey): PiProviderId {
     case "opencode-go": return "opencode-go";
     case "ollama-cloud": return "ollama-cloud";
     case "radius": return "radius";
+    // Exhaustive over ProviderKey; the default guards a provider added to the union later.
+    default: throw new Error(`no pi provider id for ${String(provider)}`);
   }
 }
 

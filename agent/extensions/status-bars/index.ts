@@ -241,7 +241,7 @@ const installLayoutTopRow = (tui: unknown, bar: LayoutComponent): boolean => {
     if (host.mode !== "fullscreen") return false;
     const root = host.layoutRoot;
     if (!root || typeof root[LAYOUT_NODE] !== "function") return false;
-    const replaced = () => ({
+    const replaced = (): LayoutNode => ({
       type: "vstack",
       gap: 0,
       align: "stretch",

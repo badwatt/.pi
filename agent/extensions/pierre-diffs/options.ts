@@ -142,8 +142,8 @@ export const valuesFor = (key: OptionKey): readonly string[] => {
   return "values" in spec ? spec.values : ["true", "false"];
 };
 
-/** Parse a settings-list value back into the stored type. */
-export const parseValue = (key: OptionKey, raw: string): unknown => {
+/** Parse a settings-list value back into the stored type: a choice stays a string, a boolean becomes one. */
+export const parseValue = (key: OptionKey, raw: string): string | boolean => {
   const spec = specOf(key);
   return "values" in spec ? raw : raw === "true";
 };
