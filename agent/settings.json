@@ -19,6 +19,7 @@
   "packages": [
     "npm:@ff-labs/pi-fff",
     "npm:@pi-archimedes/sudo",
+    "npm:pi-btw",
     "npm:pi-goal-x",
     "npm:pi-lean-ctx",
     "npm:pi-lens",
