@@ -18,6 +18,7 @@
   },
   "packages": [
     "npm:@ff-labs/pi-fff",
+    "npm:@narumitw/pi-worktree",
     "npm:@pi-archimedes/sudo",
     "npm:pi-btw",
     "npm:pi-goal-x",
@@ -51,6 +52,7 @@
     "radius/*"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0"
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
+    "{\"source\":\"npm:@narumitw/pi-worktree\",\"scope\":\"user\"}": "0.51.20"
   }
 }
