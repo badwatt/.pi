@@ -23,7 +23,8 @@
     "npm:pi-goal-x",
     "npm:pi-lean-ctx",
     "npm:pi-lens",
-    "npm:pi-web-access"
+    "npm:pi-web-access",
+    "npm:pi-subagents"
   ],
   "env": {
     "FFF_FRECENCY_DB": "~/.pi/agent/extensions/fff/frecency",
