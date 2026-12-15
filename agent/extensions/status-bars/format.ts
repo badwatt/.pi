@@ -109,57 +109,8 @@ export const renderModel = (theme: Theme, model: ModelRef, thinking: string): st
     : `${marker} ${theme.fg("accent", model.id)}`;
 };
 
-// ── Router status in the model slot ────────────────────────────────────
-
-/** The three roles autorouter drives, plus answering: its label names the phase. */
-export type RouterRole = "plan" | "work" | "review" | "answer";
-
-const ROUTER_COLORS: Record<RouterRole, "accent" | "success" | "warning" | "dim"> = {
-  plan: "accent",
-  work: "success",
-  review: "warning",
-  answer: "dim",
-};
-
 /**
- * Split `[🧠 plan · astra]` into the phase it names and the text to show.
- *
- * The brackets are autorouter's own framing and would read as noise in the
- * footer, where the `◆` marker already delimits the segment.
- */
-export const parseRouterStatus = (status: string): { role: RouterRole | null; text: string } => {
-  const text = status.trim().replace(/^\[/, "").replace(/\]$/, "").trim();
-  // An optional leading emoji, then the phase word: `🧠 plan · astra`.
-  const match = /^(?:\S+\s+)?(plan|work|review|answer)\b/.exec(text);
-  const role = (match?.[1] ?? null) as RouterRole | null;
-  return { role, text };
-};
-
-/** The autorouter label as a footer segment, coloured by the phase it is in. */
-export const renderRouterStatus = (theme: Theme, status: string): string => {
-  const { role, text } = parseRouterStatus(status);
-  const color = role ? ROUTER_COLORS[role] : "dim";
-  return `${theme.fg(color, "◆")} ${theme.fg(color, text)}`;
-};
-
-/**
- * What goes in the model slot: the router's phase while it is driving, the
- * model otherwise. This is the whole point of the slot — one place that answers
- * "what is working right now", instead of two segments saying it twice.
- */
-export const renderModelSlot = (
-  theme: Theme,
-  model: ModelRef,
-  thinking: string,
-  routerStatus: string | undefined,
-): string =>
-  routerStatus && routerStatus.trim()
-    ? renderRouterStatus(theme, routerStatus)
-    : renderModel(theme, model, thinking);
-
-/**
- * Extension statuses for the trailing segment, minus the one already shown in
- * the model slot: otherwise the router would appear twice on the same line.
+ * Extension statuses for the trailing segment.
  *
  * Each carries the colour it should be drawn in. Only the agentmemory status is
  * reduced: it publishes `🧠 agentmemory` / `🧠 agentmemory off`, which says in
@@ -193,10 +144,9 @@ export const memoryMark = (theme: Theme, value: string | undefined): string => {
   return marker ? theme.fg("accent", marker) : "";
 };
 
-export const otherStatuses = (entries: Iterable<[string, string]>, skip: string): StatusSegment[] => {
+export const otherStatuses = (entries: Iterable<[string, string]>): StatusSegment[] => {
   const out: StatusSegment[] = [];
   for (const [key, value] of entries) {
-    if (key === skip) continue;
     if (IGNORED_STATUS_KEYS.includes(key as never)) continue;
     if (!value?.trim()) continue;
     out.push({ text: value, color: "dim" });
@@ -230,28 +180,12 @@ export const IGNORED_STATUS_KEYS = ["ollama-usage"] as const;
 export const USAGE_STATUS_KEYS = ["usage"] as const;
 
 /**
- * The router's mark: a compass, because its job is choosing which way a request goes.
- *
- * Shown while autorouter is driving a phase, which is exactly when it publishes its status
- * key — between tasks it clears the key and the mark goes with it.
- */
-export const ROUTER_MARK = "\u{1F9ED}";
-
-/**
  * lean-ctx's mark: a feather, for a context trimmed to fit.
  *
  * It has no status key to read, so the session's knowledge of its tools is the signal: the
  * extension is loaded and will answer `ctx_*` calls.
  */
 export const LEAN_CTX_MARK = "\u{1FAB6}";
-
-/**
- * The key autorouter publishes while it is enabled.
- *
- * The label key it also publishes only lives for the duration of a phase, which is too
- * narrow for a mark that answers "is the router in play".
- */
-export const ROUTER_ENABLED_STATUS_KEY = "autorouter-enabled";
 
 /** The memory indicator, reduced to its emoji, on the top bar's left side. */
 export const MEMORY_STATUS_KEY = "agentmemory";
@@ -293,14 +227,13 @@ export const plainWidth = (text: string): number => text.replace(/\x1b\[[0-9;]*m
  */
 export const renderTopBar = (
   theme: Theme,
-  parts: { memory?: string; router?: boolean; leanCtx?: boolean; usages: string[] },
+  parts: { memory?: string; leanCtx?: boolean; usages: string[] },
   width: number,
 ): string => {
   // Left-packed, in a fixed order: a mark that is absent takes no room, so the next one
   // moves into its place instead of leaving a hole.
   const marks = [
     memoryMark(theme, parts.memory),
-    parts.router ? theme.fg("accent", ROUTER_MARK) : "",
     parts.leanCtx ? theme.fg("accent", LEAN_CTX_MARK) : "",
   ].filter(Boolean);
   const left = marks.join(" ");

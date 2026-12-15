@@ -14,15 +14,11 @@ import {
   memoryMark,
   usageStatuses,
   barGap,
-  parseRouterStatus,
   renderModel,
-  renderModelSlot,
-  renderRouterStatus,
   renderTokenStats,
   renderTopBar,
   renderRule,
   LEAN_CTX_MARK,
-  ROUTER_MARK,
   BRANCH_MARK,
   renderBranch,
   contextBar,
@@ -145,56 +141,15 @@ test("contextBar fills in proportion, and never the wrong length", () => {
   assert.equal(contextBar(50, 4), "▰▰▱▱");
 });
 
-test("parseRouterStatus strips the router's own brackets and finds the phase", () => {
-  assert.deepEqual(parseRouterStatus("[🧠 plan · astra]"), { role: "plan", text: "🧠 plan · astra" });
-  assert.deepEqual(parseRouterStatus("[🧐 review · cheap · 1/2]"), {
-    role: "review",
-    text: "🧐 review · cheap · 1/2",
-  });
-  // The counter moved to the end to match work; the parser must not care where it sits.
-  assert.deepEqual(parseRouterStatus("[🧐 review 1/2 · cheap]"), {
-    role: "review",
-    text: "🧐 review 1/2 · cheap",
-  });
-  assert.deepEqual(parseRouterStatus("[🦾 work · flash · 2/3 · unverified]"), {
-    role: "work",
-    text: "🦾 work · flash · 2/3 · unverified",
-  });
-  // No emoji, and a label that names no phase: shown, but not coloured by role.
-  assert.deepEqual(parseRouterStatus("[work · flash]"), { role: "work", text: "work · flash" });
-  assert.deepEqual(parseRouterStatus("something else"), { role: null, text: "something else" });
-});
-
-test("renderRouterStatus colours the marker by phase", () => {
-  assert.equal(renderRouterStatus(theme, "[🧠 plan · astra]"), "[accent:◆] [accent:🧠 plan · astra]");
-  assert.equal(renderRouterStatus(theme, "[🦾 work · flash]"), "[success:◆] [success:🦾 work · flash]");
-  assert.equal(renderRouterStatus(theme, "[🧐 review · c · 1/2]"), "[warning:◆] [warning:🧐 review · c · 1/2]");
-  assert.equal(renderRouterStatus(theme, "unknown"), "[dim:◆] [dim:unknown]");
-});
-
-test("the model slot shows the router while it drives and the model afterwards", () => {
-  const model = { id: "gpt", provider: "openai" };
-  // Driving: the phase and its model replace the session model.
-  assert.equal(
-    renderModelSlot(theme, model, "medium", "[🦾 work · flash]"),
-    "[success:◆] [success:🦾 work · flash]",
-  );
-  // Idle: autorouter clears its status, so the model comes back untouched.
-  assert.equal(renderModelSlot(theme, model, "medium", undefined), renderModel(theme, model, "medium"));
-  // An empty label is not a phase.
-  assert.equal(renderModelSlot(theme, model, "medium", "   "), renderModel(theme, model, "medium"));
-});
-
-test("otherStatuses keeps the other extensions and drops the one in the model slot", () => {
+test("otherStatuses keeps what extensions publish and drops the ignored keys", () => {
   const entries: [string, string][] = [
-    ["autorouter", "[🦾 work · flash]"],
     ["mcp", "2 servers"],
+    ["ollama-usage", "5h ▕███████░░░▏ 72%"],
     ["empty", "  "],
   ];
-  // The router is in the model slot: repeating it here would say it twice.
-  assert.deepEqual(otherStatuses(entries, "autorouter"), [{ text: "2 servers", color: "dim" }]);
-  assert.deepEqual(otherStatuses([["mcp", "2 servers"]], "autorouter"), [{ text: "2 servers", color: "dim" }]);
-  assert.deepEqual(otherStatuses([["autorouter", "x"]], "autorouter"), []);
+  assert.deepEqual(otherStatuses(entries), [{ text: "2 servers", color: "dim" }]);
+  assert.deepEqual(otherStatuses([["mcp", "2 servers"]]), [{ text: "2 servers", color: "dim" }]);
+  assert.deepEqual(otherStatuses([["ollama-usage", "x"]]), []);
 });
 
 test("the memory mark is its emoji, and the colour is the state", () => {
@@ -212,23 +167,20 @@ test("the memory mark is its emoji, and the colour is the state", () => {
 });
 
 test("the top bar packs its marks leftwards, in a fixed order", () => {
-  // brain > autorouter > lean-ctx, and an absent mark takes no room: the next one moves
-  // into its place rather than leaving a hole.
+  // brain > lean-ctx, and an absent mark takes no room: the next one moves into its
+  // place rather than leaving a hole.
   assert.equal(renderTopBar(theme, { usages: [] }, 30).trim(), "");
 
-  const all = renderTopBar(theme, { memory: "🧠 agentmemory", router: true, leanCtx: true, usages: [] }, 40);
-  assert.match(all, new RegExp(`^\\[accent:🧠\\] \\[accent:${ROUTER_MARK}\\] \\[accent:${LEAN_CTX_MARK}\\] *$`), "left-packed");
+  const all = renderTopBar(theme, { memory: "🧠 agentmemory", leanCtx: true, usages: [] }, 40);
+  assert.match(all, new RegExp(`^\\[accent:🧠\\] \\[accent:${LEAN_CTX_MARK}\\] *$`), "left-packed");
 
-  // No brain: the router takes the first column instead of leaving a hole.
-  const onlyRouter = renderTopBar(theme, { router: true, usages: [] }, 20);
-  assert.match(onlyRouter, new RegExp(`^\\[accent:${ROUTER_MARK}\\] *$`));
-
-  const pair = renderTopBar(theme, { router: true, leanCtx: true, usages: [] }, 20);
-  assert.ok(pair.startsWith(`[accent:${ROUTER_MARK}] [accent:${LEAN_CTX_MARK}]`), "the order holds without the brain");
+  // No brain: the feather takes the first column instead of leaving a hole.
+  const onlyLean = renderTopBar(theme, { leanCtx: true, usages: [] }, 20);
+  assert.match(onlyLean, new RegExp(`^\\[accent:${LEAN_CTX_MARK}\\] *$`));
 
   // The memory mark keeps its own state: published off means no mark at all.
-  const off = renderTopBar(theme, { memory: "🧠 agentmemory off", router: true, usages: [] }, 20);
-  assert.ok(off.startsWith(`[accent:${ROUTER_MARK}]`), "an off memory leaves the router first");
+  const off = renderTopBar(theme, { memory: "🧠 agentmemory off", leanCtx: true, usages: [] }, 20);
+  assert.ok(off.startsWith(`[accent:${LEAN_CTX_MARK}]`), "an off memory leaves the feather first");
 });
 
 test("the top row has no mark when memory is not working", () => {
@@ -239,7 +191,6 @@ test("the top row has no mark when memory is not working", () => {
 test("the top bar takes only the usage statuses it owns", () => {
   const entries: [string, string][] = [
     ["usage", "5h ▕████░░░░░░▏ 42%"],
-    ["autorouter", "[🦾 work · flash]"],
     ["agentmemory", "🧠 agentmemory"],
     ["ollama-usage", "5h ▕███████░░░▏ 72%"],
     ["empty", "  "],
@@ -251,7 +202,7 @@ test("the top bar takes only the usage statuses it owns", () => {
   assert.deepEqual(usageStatuses([["mcp", "2 servers"]]), []);
   // Ignored means nowhere: the footer must not pick it up either.
   assert.deepEqual(
-    otherStatuses([["ollama-usage", "5h ▕███████░░░▏ 72%"], ["mcp", "2 servers"]], "autorouter"),
+    otherStatuses([["ollama-usage", "5h ▕███████░░░▏ 72%"], ["mcp", "2 servers"]]),
     [{ text: "2 servers", color: "dim" }],
   );
 });
@@ -272,15 +223,4 @@ test("the top bar degrades to right-aligning the usages, and never to a broken g
   const tight = renderTopBar(theme, { memory: "🧠", usages: ["x".repeat(80)] }, 20);
   assert.equal(tight, `[accent:🧠] ${"x".repeat(80)}`);
   assert.equal(barGap(40, 60, 80), 1);
-});
-
-test("the answer phase is recognised and shown, not left as a stray label", () => {
-  // autorouter publishes `[💬 answer · model]` when a turn just replies.
-  assert.deepEqual(parseRouterStatus("[💬 answer · astra]"), { role: "answer", text: "💬 answer · astra" });
-  assert.equal(renderRouterStatus(theme, "[💬 answer · astra]"), "[dim:◆] [dim:💬 answer · astra]");
-  // And it takes the model slot like the other phases.
-  assert.equal(
-    renderModelSlot(theme, { id: "gpt", provider: "openai" }, "medium", "[💬 answer · astra]"),
-    "[dim:◆] [dim:💬 answer · astra]",
-  );
 });

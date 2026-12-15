@@ -16,11 +16,10 @@ import { truncateToWidth, visibleWidth } from "@mariozechner/pi-tui";
 import {
   formatElapsed,
   MEMORY_STATUS_KEY,
-  ROUTER_ENABLED_STATUS_KEY,
   renderTopBar,
   outputTokens,
   otherStatuses,
-  renderModelSlot,
+  renderModel,
   renderBranch,
   renderRule,
   renderTokenStats,
@@ -31,8 +30,6 @@ import {
   type ModelRef,
 } from "./format.js";
 const RENDER_INTERVAL_MS = 30_000;
-/** The key autorouter publishes its label under (`ctx.ui.setStatus`). */
-const ROUTER_STATUS_KEY = "autorouter";
 // ── State ──────────────────────────────────────────────────────────────
 type TuiRef = { requestRender(): void };
 type FooterHandle = {
@@ -61,8 +58,6 @@ type FooterState = {
   topMemory: string | undefined;
   /** Usage statuses, in `USAGE_STATUS_KEYS` order, for the widget's right side. */
   topUsages: string[];
-  /** Whether autorouter publishes its status right now, i.e. it is driving a phase. */
-  topRouter: boolean;
   /**
    * Whether lean-ctx is loaded.
    *
@@ -85,7 +80,6 @@ const state: FooterState = {
   topSnapshot: "\u0000",
   topMemory: undefined,
   topUsages: [],
-  topRouter: false,
   leanCtx: false,
 };
 const requestRender = (): void => state.footer?.tui.requestRender();
@@ -143,22 +137,17 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         const model = resolveModel(state.model, ctx.model as ModelRef | null);
         const thinking = state.footer ? pi.getThinkingLevel() : "off";
         const statuses = data.getExtensionStatuses();
-        const router = statuses.get(ROUTER_STATUS_KEY);
         const segments = [
-          // While autorouter drives, the slot answers "who is working now": the
-          // phase and its model, instead of the session model nobody is using.
-          renderModelSlot(theme, model, thinking, router),
+          renderModel(theme, model, thinking),
           renderTokenStats(theme, contextUsagePercent(ctx)),
           theme.fg("muted", `⌂ ${shortenCwd(state.cwd || ctx.cwd)}`),
         ];
         const branch = data.getGitBranch();
         if (branch) segments.push(renderBranch(theme, branch));
-        // The router label is already in the model slot, so it is not repeated.
         // Each remaining status carries its own colour; the agentmemory marker is
         // the only one that is reduced to its emoji.
         const others = otherStatuses(
           [...statuses].filter(([key]) => key !== MEMORY_STATUS_KEY && !USAGE_STATUS_KEYS.includes(key as never)),
-          ROUTER_STATUS_KEY,
         );
         if (others.length > 0) {
           segments.push(
@@ -172,16 +161,11 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         // only place Pi hands out the other extensions' statuses. The header reads
         // this snapshot on its next frame; a change asks for that frame.
         const memory = statuses.get(MEMORY_STATUS_KEY);
-        // "On" and "working" are different questions: the label key only exists while a phase
-        // runs, so following it made the mark flicker with every task. `autorouter-enabled` is
-        // set for as long as the router is enabled.
-        const routerDriving = Boolean(statuses.get(ROUTER_ENABLED_STATUS_KEY)?.trim()) || Boolean(router?.trim());
         const usages = usageStatuses(statuses);
-        const snapshot = `${memory ?? ""}\u0000${routerDriving ? "1" : "0"}\u0000${usages.join("\u0000")}`;
+        const snapshot = `${memory ?? ""}\u0000${usages.join("\u0000")}`;
         if (snapshot !== state.topSnapshot) {
           state.topSnapshot = snapshot;
           state.topMemory = memory;
-          state.topRouter = routerDriving;
           state.topUsages = usages;
           // Both bars belong to this extension; ask once, and the comparison above
           // stops the loop on the next frame.
@@ -296,14 +280,13 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
       state.usageTui = _tui as { requestRender?: () => void };
       const renderRow = (width: number): string[] => {
         const hasBar =
-          state.topUsages.length > 0 || Boolean(state.topMemory) || state.topRouter || state.leanCtx;
+          state.topUsages.length > 0 || Boolean(state.topMemory) || state.leanCtx;
         const bar = hasBar
           ? [truncateToWidth(
               renderTopBar(
                 theme,
                 {
                   ...(state.topMemory ? { memory: state.topMemory } : {}),
-                  router: Boolean(state.topRouter),
                   leanCtx: state.leanCtx,
                   usages: state.topUsages,
                 },
@@ -391,21 +374,6 @@ export default function(pi: ExtensionAPI): void {
       }, delay);
     }
   };
-
-  // The router's status value changes without pi repainting this bar, so the event is what
-  // makes the compass appear and disappear with the toggle instead of at the next tick. The
-  // value comes from the event, not from the footer's next render: the top row is painted
-  // before the footer in the same frame, so reading what the footer recorded there would show
-  // the previous state — the same lag the rule colour had.
-  pi.events?.on?.("autorouter:enabled", (data: unknown) => {
-    const enabled = Boolean((data as { enabled?: unknown } | null)?.enabled);
-    if (enabled === state.topRouter) return;
-    state.topRouter = enabled;
-    // Keep the snapshot in step, or the footer's next comparison would republish the old one.
-    state.topSnapshot = `${state.topMemory ?? ""}\u0000${enabled ? "1" : "0"}\u0000${state.topUsages.join("\u0000")}`;
-    requestRender();
-    state.usageTui?.requestRender?.();
-  });
 
   pi.on("turn_end", (event) => {
     if (event.message.role === "assistant") repaintSoon();
