@@ -21,6 +21,7 @@
     "npm:@narumitw/pi-goal",
     "npm:@pi-archimedes/sudo",
     "npm:pi-lean-ctx",
+    "npm:pi-lens",
     "npm:pi-web-access"
   ],
   "env": {
@@ -51,6 +52,7 @@
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.57.0",
-    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0"
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
+    "{\"source\":\"npm:pi-lens\",\"scope\":\"user\"}": "4.6.1"
   }
 }
