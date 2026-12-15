@@ -348,8 +348,8 @@ export async function refreshOllamaCatalog(context: RefreshModelsContext): Promi
 
   // Network phase. The /v1/models and /api/show endpoints are publicly
   // accessible and do not require authentication, so context.credential is
-  // intentionally not threaded into fetchModelIds/fetchModelDetails. Only
-  // the web tools (search, fetch) require an API key.
+  // intentionally not threaded into fetchModelIds/fetchModelDetails. Nothing on
+  // this path needs the credential.
   //
   // Pi's model-selector aborts a catalog refresh after 15s
   // (packages/coding-agent/src/modes/interactive/components/model-selector.ts

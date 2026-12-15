@@ -4,6 +4,8 @@
  * Registers Ollama Cloud as a model provider with a baked-in fallback catalog
  * and a native `refreshModels` callback that overlays live API updates.
  *
+ * Web search and fetch come from pi-web-access; this extension registers no web tools.
+ *
  * Setup:
  *   1. Get an API key from https://ollama.com
  *   2. Add to auth.json in the agent config dir (~/.pi/agent/auth.json, or set PI_CODING_AGENT_DIR):
@@ -25,10 +27,8 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { loadConfig, resolveWebToolsEnv } from "./config.js";
 import { GENERATED_MODELS } from "./models.generated.js";
 import { OLLAMA_BASE, isDecisionModel, refreshOllamaCatalog } from "./models.js";
-import { registerWebFetchTool, registerWebSearchTool } from "./web-tools.js";
 
 // --- Clef, the decision model -------------------------------------------------------
 //
@@ -199,103 +199,4 @@ export default async function (pi: ExtensionAPI) {
       if (decisions.length > FALLBACK_DECISION_MODELS.length) registerMergedProvider(decisions);
     });
   });
-
-  // --- Web Tools Management ---
-
-  /**
-   * Ensure web tools are registered (idempotent).
-   * Returns true if any tools were newly registered.
-   */
-  function ensureWebToolsRegistered(): boolean {
-    const allTools = pi.getAllTools();
-    let registered = false;
-    if (!allTools.some((t) => t.name === "ollama_web_search")) {
-      registerWebSearchTool(pi);
-      registered = true;
-    }
-    if (!allTools.some((t) => t.name === "ollama_web_fetch")) {
-      registerWebFetchTool(pi);
-      registered = true;
-    }
-    return registered;
-  }
-
-  /**
-   * Add or remove web tools from the active tools set.
-   */
-  function setWebToolsActive(active: boolean) {
-    const currentActive = pi.getActiveTools();
-    const webToolNames = ["ollama_web_search", "ollama_web_fetch"];
-
-    if (active) {
-      const missing = webToolNames.filter((n) => !currentActive.includes(n));
-      if (missing.length > 0) {
-        pi.setActiveTools([...currentActive, ...missing]);
-      }
-    } else {
-      const filtered = currentActive.filter((t) => !webToolNames.includes(t));
-      if (filtered.length < currentActive.length) {
-        pi.setActiveTools(filtered);
-      }
-    }
-  }
-
-  // Config is read once per extension factory invocation (on the first
-  // session_start). The factory is re-invoked on /new, /fork, /resume, and
-  // /reload, so runtime toggles (e.g. /ollama-webtools)
-  // reset to the config default on each session restart. Restart pi or /reload
-  // to pick up config file changes.
-  let configLoaded = false;
-  let webToolsEnabled = false;
-
-  pi.on("session_start", async (_event, ctx) => {
-    if (!configLoaded) {
-      configLoaded = true;
-      const config = loadConfig(ctx.cwd);
-      if (config.webTools !== false) {
-        webToolsEnabled = true;
-        ensureWebToolsRegistered();
-      }
-    }
-    // On every session start (including resume/fork/new), re-apply the
-    // runtime state. Tools may have been unregistered during teardown.
-    if (webToolsEnabled) {
-      ensureWebToolsRegistered();
-      setWebToolsActive(true);
-    }
-  });
-
-  // Only register the runtime toggle command when the env var doesn't force tools off.
-  // PI_OLLAMA_WEB_TOOLS acts as a hard kill switch — no command to re-enable.
-  if (resolveWebToolsEnv() !== false) {
-    pi.registerCommand("ollama-webtools", {
-      description:
-        "Enable or disable Ollama Cloud web tools (ollama_web_search, ollama_web_fetch). " +
-        "Accepts optional argument: on/off/enable/disable. Without argument, toggles.",
-      handler: async (args, ctx) => {
-        const arg = args.trim().toLowerCase();
-
-        if (arg === "on" || arg === "enable") {
-          webToolsEnabled = true;
-        } else if (arg === "off" || arg === "disable") {
-          webToolsEnabled = false;
-        } else if (arg === "") {
-          // Toggle current state
-          webToolsEnabled = !webToolsEnabled;
-        } else {
-          ctx.ui.notify(`Unknown argument "${args.trim()}". Usage: /ollama-webtools [on|off|enable|disable]`, "error");
-          return;
-        }
-
-        if (webToolsEnabled) {
-          ensureWebToolsRegistered();
-          setWebToolsActive(true);
-        } else {
-          setWebToolsActive(false);
-        }
-
-        ctx.ui.notify(`Ollama Web Tools: ${webToolsEnabled ? "enabled" : "disabled"}`, "info");
-      },
-    });
-  }
 }

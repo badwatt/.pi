@@ -104,8 +104,6 @@ const READ_ONLY_TOOLS = new Set([
   "ctx_discover_tools",
   "ctx_session",
   "lean_ctx",
-  "ollama_web_search",
-  "ollama_web_fetch",
   "todo",
   "notify",
 ]);

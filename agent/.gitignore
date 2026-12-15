@@ -1,8 +1,9 @@
 bin/
 npm/
+pi-web-access/
 sessions/
 
 auth.json
-models.json
 models-store.json
+models.json
 trust.json

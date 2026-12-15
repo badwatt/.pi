@@ -55,7 +55,7 @@ Top-level `env` object in [`settings.json`](agent/settings.json). String, number
 ```json
 {
   "env": {
-    "PI_OLLAMA_WEB_TOOLS": "1"
+    "FFF_WARN_HOME_SCAN": false
   }
 }
 ```

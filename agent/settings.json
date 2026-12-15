@@ -20,13 +20,13 @@
     "npm:@ff-labs/pi-fff",
     "npm:@narumitw/pi-goal",
     "npm:@pi-archimedes/sudo",
-    "npm:pi-lean-ctx"
+    "npm:pi-lean-ctx",
+    "npm:pi-web-access"
   ],
   "env": {
     "FFF_FRECENCY_DB": "~/.pi/agent/extensions/fff/frecency",
     "FFF_HISTORY_DB": "~/.pi/agent/extensions/fff/history",
-    "FFF_WARN_HOME_SCAN": false,
-    "PI_OLLAMA_WEB_TOOLS": true
+    "FFF_WARN_HOME_SCAN": false
   },
   "extensionSettings": {
     "notifications": true,
@@ -50,6 +50,7 @@
     "radius/*"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.57.0"
+    "{\"source\":\"npm:@narumitw/pi-goal\",\"scope\":\"user\"}": "0.57.0",
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0"
   }
 }
