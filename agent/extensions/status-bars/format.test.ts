@@ -11,9 +11,6 @@ import {
   formatElapsed,
   outputTokens,
   otherStatuses,
-  parseLspStatus,
-  renderLspStatus,
-  leftRoomFor,
   memoryMark,
   usageStatuses,
   barGap,
@@ -155,34 +152,8 @@ test("otherStatuses keeps what extensions publish and drops the ignored keys", (
   assert.deepEqual(otherStatuses([["ollama-usage", "x"]]), []);
 });
 
-test("the LSP segment names the live providers and nothing else", () => {
-  // What pi-lens publishes, already coloured: the labels are its own words.
-  const publish = (text: string) => `\u001b[32m${text}\u001b[0m`;
-  assert.deepEqual(parseLspStatus(publish("LSP Active: ts, rust")), ["ts", "rust"]);
-  assert.equal(renderLspStatus(theme, publish("LSP Active: ts, rust")), "[success:ts, rust]");
-  // No provider alive means no right edge at all: `LSP Inactive`, the compact
-  // glyphs and a failure-only status all draw nothing. A failed server is
-  // pi-lens's business (`LSP Failed: bash`), not a footer segment.
-  assert.deepEqual(parseLspStatus(publish("LSP Inactive")), []);
-  assert.equal(renderLspStatus(theme, publish("LSP Inactive")), "");
-  assert.equal(renderLspStatus(theme, undefined), "");
-  assert.equal(renderLspStatus(theme, ""), "");
-  assert.equal(renderLspStatus(theme, publish("LSP \u2717")), "");
-  assert.equal(renderLspStatus(theme, publish("LSP Failed: bash")), "");
-  // Alive plus dead: the live ids survive, the dead one is not shown at all.
-  assert.equal(
-    renderLspStatus(theme, publish("LSP Active: ts") + " \u00b7 LSP Failed: bash"),
-    "[success:ts]",
-  );
-});
-
-test("the pinned LSP segment keeps its room, and the line never goes negative", () => {
-  assert.equal(leftRoomFor(4, 80), 74);
-  assert.equal(leftRoomFor(10, 12), 0);
-  assert.equal(leftRoomFor(40, 20), 0);
-});
-
-test("the memory mark is its emoji, and the colour is the state", () => {  // The plugin publishes these two strings; the word said twice what a colour
+test("the memory mark is its emoji, and the colour is the state", () => {
+  // The plugin publishes these two strings; the word said twice what a colour
   // says once, and took more room than every other status together.
   assert.equal(memoryMark(theme, "🧠 agentmemory"), "[accent:🧠]");
   assert.equal(memoryMark(theme, "🧠 agentmemory off"), "");

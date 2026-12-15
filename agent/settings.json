@@ -22,7 +22,6 @@
     "npm:pi-btw",
     "npm:pi-goal-x",
     "npm:pi-lean-ctx",
-    "npm:pi-lens",
     "npm:pi-web-access"
   ],
   "env": {
@@ -52,7 +51,6 @@
     "radius/*"
   ],
   "extensionChangelogVersions": {
-    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
-    "{\"source\":\"npm:pi-lens\",\"scope\":\"user\"}": "4.6.1"
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0"
   }
 }
