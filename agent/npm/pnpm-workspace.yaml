@@ -1,0 +1,10 @@
+allowBuilds:
+  "@google/genai": true
+  better-sqlite3: true
+  context-mode: true
+  esbuild: true
+  koffi: true
+  pi-tool-display: true
+  protobufjs: true
+minimumReleaseAgeExclude:
+  - pi-mcp-adapter
