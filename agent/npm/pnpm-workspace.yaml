@@ -6,5 +6,6 @@ allowBuilds:
   koffi: true
   pi-tool-display: true
   protobufjs: true
+minimumReleaseAge: 0
 minimumReleaseAgeExclude:
   - pi-mcp-adapter
