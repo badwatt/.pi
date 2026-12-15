@@ -562,13 +562,18 @@ export class QuestionnaireView extends Container implements Focusable {
 			const owner: LineOwner = { questionIndex: this.focusedQuestion, rowIndex: optionIndex };
 			const selected = state.cursor === optionIndex;
 			const marker = question.multiSelect ? `${this.toggleMark(state.toggled.has(optionIndex))}` : "";
-			// The focused label carries the accent and the bold, so the eye lands on one row;
-			// its description loses the dim, because a dim grey under a highlighted label was
+			// The focused label carries the warning colour and the bold, so the eye lands on
+			// one row without sharing the accent hue with the rest of the screen; its
+			// description loses the dim, because a dim grey under a highlighted label was
 			// the least readable line on screen — it is the explanation of the choice being
 			// considered.
 			const hovered = this.isHovered(owner);
 			const answered = state.answer?.kind === "option" && state.answer.answer === option.label;
-			const plain = answered ? this.ok(option.label) : selected ? this.accent(option.label) : this.theme.fg("text", option.label);
+			const plain = answered
+				? this.ok(option.label)
+				: selected
+					? this.theme.fg("warning", this.theme.bold(option.label))
+					: this.theme.fg("muted", option.label);
 			const label = paintHoverable(this.theme, plain, hovered);
 			push(`${this.gutter(selected)}${marker}${label}`, owner, true);
 			push(

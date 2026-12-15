@@ -132,7 +132,7 @@ test("the list uses colour by role, not one hue", () => {
   // The regression this guards is real: the whole list used to be accent, and a wall of
   // one blue made the rows hard to tell apart at a glance.
   assert.ok(distinct.length >= 5, `expected at least 5 colour tokens, got ${JSON.stringify(distinct)}`);
-  for (const token of ["accent", "success", "dim", "muted", "borderMuted"]) {
+  for (const token of ["accent", "success", "warning", "dim", "muted", "borderMuted"]) {
     assert.ok(distinct.includes(token), `expected ${token} to be used, got ${JSON.stringify(distinct)}`);
   }
 });
