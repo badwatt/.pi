@@ -5,7 +5,7 @@ usage gauges against the right edge, and a **footer** with the session stats.
 
 ```
 🧠                          5h ▕███████░░░▏ 72% 7d ▕██████░░░░▏ 67% 5h ▕████░░░░░░▏ 42%
-◆ provider/model | ctx ▰▰▰▰▱▱▱▱  45% | ⌂ dir |  branch | 12.4 tok/s
+◆ provider/model | ctx ▰▰▰▰▱▱▱▱  45% | ⌂ dir |  branch | 12.4 tok/s      ts, rust
 ```
 
 Two rows instead of one because one line had stopped fitting: the model, the
@@ -57,8 +57,9 @@ fake theme put no escapes in the values.
 | `🌿 branch` | Current git branch (if any). The mark is U+E0A0, a Nerd Font glyph — with a plain font it shows as a box; `U+F418` and `U+F126` are the alternatives, named next to `BRANCH_MARK` |
 | `tok/s` | Output tokens per second from last agent turn |
 | `query time` | Wall-clock duration of last agent turn |
+| `ts, rust` | The **live** LSP servers pi-lens reports, **pinned to the right edge**. Only the ids: the `LSP Active:` / `LSP Failed:` / `LSP Inactive` wording is dropped, so a session with no server alive ends with **no right half at all** rather than the word `LSP Inactive`, and a status listing nothing but failures draws nothing either — a dead server belongs in pi-lens's log, not on this line. Live servers are green. The key stays out of the left half for the same reason the top bar owns `usage`: a provider list drifting along with the model and the cwd is not a list you can read at a glance. When the terminal is narrower than the line, the left half is what gets truncated — the providers keep their room |
 
-Any status that is not claimed by the top bar is shown here, unchanged and dim.
+Any other status that is not claimed by the top bar is shown here, unchanged and dim.
 
 ## Commands
 

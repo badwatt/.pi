@@ -180,6 +180,57 @@ export const IGNORED_STATUS_KEYS = ["ollama-usage"] as const;
 export const USAGE_STATUS_KEYS = ["usage"] as const;
 
 /**
+ * pi-lens's LSP status. It is claimed by neither bar above, but it is not an
+ * ordinary status either: it is pinned to the right edge of the footer.
+ */
+export const LSP_STATUS_KEY = "pi-lens-lsp";
+
+/** A string with its SGR escapes removed, so labels can be matched. */
+const plainText = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, "");
+
+/**
+ * The server ids pi-lens reports as alive.
+ *
+ * It publishes `LSP Active: ts, rust`, `LSP Failed: …` or `LSP Inactive`, several
+ * of them joined with ` · `. Only the active chunk is read: the user asked for the
+ * providers that are working, so a failure says nothing here (`pi-lens` logs it),
+ * and a string with no provider in it — `LSP Inactive`, the compact `LSP ✓` / `LSP ✗`
+ * — parses to no ids and draws nothing at all.
+ */
+export const parseLspStatus = (value: string | undefined): string[] => {
+  const LABEL = "LSP Active:";
+  const active: string[] = [];
+  for (const raw of plainText(value ?? "").split("\u00b7")) {
+    const chunk = raw.trim();
+    if (!chunk.startsWith(LABEL)) continue;
+    for (const id of chunk.slice(LABEL.length).split(",")) {
+      const trimmed = id.trim();
+      if (trimmed) active.push(trimmed);
+    }
+  }
+  return active;
+};
+
+/**
+ * The footer segment: the live server ids, in success, with no `LSP` word in
+ * front of them. Empty when nothing is alive, so the right edge stays blank.
+ */
+export const renderLspStatus = (theme: Theme, value: string | undefined): string => {
+  const active = parseLspStatus(value);
+  return active.length > 0 ? theme.fg("success", active.join(", ")) : "";
+};
+
+/**
+ * Columns the left half keeps once the right-pinned segment is accounted for.
+ *
+ * Two columns of gap are reserved, so `lsp` reads as pinned rather than as the
+ * last item of the list; nothing goes negative when the terminal is narrower
+ * than the pinned part.
+ */
+export const leftRoomFor = (rightWidth: number, width: number): number =>
+  Math.max(0, width - rightWidth - 2);
+
+/**
  * lean-ctx's mark: a feather, for a context trimmed to fit.
  *
  * It has no status key to read, so the session's knowledge of its tools is the signal: the

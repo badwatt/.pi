@@ -11,11 +11,15 @@ import type {
   ExtensionAPI,
   ExtensionContext,
   ReadonlyFooterDataProvider,
+  Theme,
 } from "@mariozechner/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@mariozechner/pi-tui";
 import {
   formatElapsed,
+  leftRoomFor,
   MEMORY_STATUS_KEY,
+  LSP_STATUS_KEY,
+  renderLspStatus,
   renderTopBar,
   outputTokens,
   otherStatuses,
@@ -116,6 +120,34 @@ const contextUsagePercent = (ctx: ExtensionContext): number => {
     return 0;
   }
 };
+
+/**
+ * The footer line: the session's segments, then `right` against the right edge.
+ *
+ * The right half is measured first, so a narrow terminal truncates the session
+ * stats and never the pinned part. `right` empty means an ordinary padded line.
+ *
+ * pi-lens's LSP providers are the pinned part: they are a state of the editor,
+ * not one more stat among the session's, and they do not scroll sideways with
+ * the rest. Only the provider names get here — no `LSP Active` / `LSP Inactive`
+ * label — and when none is active the line simply has no right half.
+ */
+const composeFooterLine = (
+  theme: Theme,
+  segments: string[],
+  right: string,
+  width: number,
+): string => {
+  const left = segments.join(theme.fg("dim", " | "));
+  if (!right) {
+    const padding = " ".repeat(Math.max(0, width - visibleWidth(left)));
+    return truncateToWidth(left + padding, width);
+  }
+  const rightWidth = visibleWidth(right);
+  const kept = truncateToWidth(left, leftRoomFor(rightWidth, width));
+  const gap = " ".repeat(Math.max(1, width - visibleWidth(kept) - rightWidth));
+  return truncateToWidth(kept + gap + right, width);
+};
 const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
   state.cwd = ctx.cwd;
@@ -147,7 +179,12 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         // Each remaining status carries its own colour; the agentmemory marker is
         // the only one that is reduced to its emoji.
         const others = otherStatuses(
-          [...statuses].filter(([key]) => key !== MEMORY_STATUS_KEY && !USAGE_STATUS_KEYS.includes(key as never)),
+          [...statuses].filter(
+            ([key]) =>
+              key !== MEMORY_STATUS_KEY &&
+              key !== LSP_STATUS_KEY &&
+              !USAGE_STATUS_KEYS.includes(key as never),
+          ),
         );
         if (others.length > 0) {
           segments.push(
@@ -172,9 +209,8 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
           tui.requestRender();
           state.usageTui?.requestRender?.();
         }
-        const line = segments.join(theme.fg("dim", " | "));
-        const padding = " ".repeat(Math.max(0, width - visibleWidth(line)));
-        return [truncateToWidth(line + padding, width)];
+        const lsp = renderLspStatus(theme, statuses.get(LSP_STATUS_KEY));
+        return [composeFooterLine(theme, segments, lsp, width)];
       },
     };
   });
@@ -324,7 +360,7 @@ export default function(pi: ExtensionAPI): void {
     installUsageWidget(pi, ctx);
     installFooter(pi, ctx);
   });
-  pi.on("session_switch", (event, ctx) => {
+  pi.on("session_switch", (event, _ctx) => {
     if (event.reason === "new") resetTimings();
     requestRender();
   });
