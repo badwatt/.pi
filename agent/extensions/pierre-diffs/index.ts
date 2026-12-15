@@ -45,7 +45,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { getExtSetting, setExtSetting } from "../../utils/extension-settings/index.js";
+import { getExtSetting, setExtSetting } from "../extension-settings/index.js";
 import {
   OPTIONS,
   configSignature,

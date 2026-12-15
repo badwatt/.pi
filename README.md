@@ -20,7 +20,7 @@ npm i -g @earendil-works/pi-coding-agent
 | [ask-user-question](agent/extensions/ask-user-question/) | Native questionnaire tool: one to four questions, each with two to four authored options plus a free-text row, so the model asks for a decision instead of guessing. Copied from gentle-pi (MIT), with `typebox` replaced by a plain JSON Schema because it is not resolvable from an extension directory | `ask_user_question` (tool) |
 | [usage](agent/extensions/usage/) | Footer quota/balance/spend bars and a `/usage` panel for the active provider, drawn as `5h ▕████░░░░░░▏ 42% · 7d ▕█░░░░░░░░░▏ 12% · 30d …` (ten cells between `▕ ▏`, like `pi-ollama-cloud`; resets live in `/usage`). Vendored from `@hk_net/pi-usage-bars` 0.8.0 (MIT) so it can be edited, plus **OpenCode Go** support (`opencode-go`) from OpenCode's own usage endpoint, including its 30-day window | `/usage` |
 | [envars](agent/extensions/envars/) | Loads environment variables from `settings.json` `env` into `process.env` so extensions can be configured there | — |
-| [extension-settings](agent/utils/extension-settings/) | Shared utility module for persisting extension state in `settings.json` | — |
+| [extension-settings](agent/extensions/extension-settings/) | Shared utility module for persisting extension state in `settings.json` | — |
 
 ## Packages
 
