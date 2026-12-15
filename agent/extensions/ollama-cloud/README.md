@@ -49,6 +49,14 @@ registers our own provider with the chat catalog plus every decision model.
 because a refresh replaces the list wholesale — without that, Clef disappeared the first
 time the catalog refreshed.
 
+The decision catalogue is deliberately not awaited there. It comes from the same
+`/v1/models` list as the chat catalog but as its own round trip, and waiting for it put
+that request on the startup path: measured **374 ms → 103 ms** for the whole extension
+(`--mode rpc`, `get_state`, medians of 7). When `isStoredCatalogFresh` holds — the 4 h
+cooldown `refreshOllamaCatalog` already applies to the chat catalog — `refreshModels`
+returns the shipped `FALLBACK_DECISION_MODELS` instead, and the `session_start` handler
+refines the catalogue in the background whenever Ollama lists more decision families.
+
 There is deliberately no provider-level `api`: it would apply to every model, including
 the decision models, whose implementation is keyed by their own api id
 (`ollama-system-one` → `.classifiers`).

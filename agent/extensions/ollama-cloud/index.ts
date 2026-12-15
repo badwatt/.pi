@@ -28,7 +28,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { GENERATED_MODELS } from "./models.generated.js";
-import { OLLAMA_BASE, isDecisionModel, refreshOllamaCatalog } from "./models.js";
+import { OLLAMA_BASE, isDecisionModel, isStoredCatalogFresh, refreshOllamaCatalog } from "./models.js";
 
 // --- Clef, the decision model -------------------------------------------------------
 //
@@ -174,7 +174,15 @@ export default async function (pi: ExtensionAPI) {
       // no decision models in it, so they are re-appended to whatever it returns.
       refreshModels: async (context: any) => {
         const refreshed = await refreshOllamaCatalog(context);
-        const current = await fetchDecisionModels(context?.signal);
+        // The decision catalogue comes from the same `/v1/models` list, but as its own
+        // round trip. Awaiting it here put that request on the startup path: measured
+        // ~280 ms before the first command (`--mode rpc`, `get_state`). With a fresh
+        // snapshot the stored models carry no decision family, so the fetch bought
+        // nothing; the shipped fallback is returned instead and the `session_start`
+        // handler refines the catalogue in the background on every start.
+        const current = isStoredCatalogFresh(context)
+          ? FALLBACK_DECISION_MODELS
+          : await fetchDecisionModels(context?.signal);
         return [
           ...refreshed.map((model) => ({ ...model, api: "openai-completions" })),
           ...current,

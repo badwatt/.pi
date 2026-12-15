@@ -305,6 +305,17 @@ export async function refreshOllamaCloudModels(
 // --- refreshModels callback ---
 
 /**
+ * True when the persisted snapshot is young enough to skip the network round trip
+ * and the refresh isn't forced (`pi update --models`). Mirrors pi-mono's
+ * `remote-catalog-provider`.
+ */
+export function isStoredCatalogFresh(context: RefreshModelsContext): boolean {
+  return context.force !== true
+    && context.stored?.checkedAt !== undefined
+    && Date.now() - context.stored.checkedAt < REFRESH_COOLDOWN_MS;
+}
+
+/**
  * The `refreshModels` callback pi invokes for the "ollama-cloud" provider.
  * Pi calls it twice per refresh: a restore phase (`allowNetwork: false`) before
  * auth resolution, then a network phase (`allowNetwork: true`) only when a
@@ -336,13 +347,9 @@ export async function refreshOllamaCatalog(context: RefreshModelsContext): Promi
   }
 
   // Cooldown: skip the network fetch when the stored catalog was checked within
-  // the freshness window and the refresh isn't forced (mirrors pi-mono's
-  // remote-catalog-provider). A forced refresh (pi update --models) always fetches.
-  if (
-    !context.force &&
-    context.stored?.checkedAt !== undefined &&
-    Date.now() - context.stored.checkedAt < REFRESH_COOLDOWN_MS
-  ) {
+  // the freshness window and the refresh isn't forced. A forced refresh
+  // (pi update --models) always fetches.
+  if (isStoredCatalogFresh(context)) {
     return fallback;
   }
 
