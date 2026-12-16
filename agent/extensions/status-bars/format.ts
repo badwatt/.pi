@@ -187,6 +187,28 @@ export const USAGE_STATUS_KEYS = ["usage"] as const;
  */
 export const LEAN_CTX_MARK = "\u{1FAB6}";
 
+/**
+ * The web mark: a compass, shown only while a web tool is in flight.
+ *
+ * pi-web-access publishes no status, so its running tools are the signal — the same
+ * approach as the feather, but momentary instead of session-long.
+ */
+export const WEB_MARK = "\u{1F9ED}";
+
+/**
+ * Whether a tool name is a web search or fetch.
+ *
+ * Matched on a normalised name — lower case, separators removed — so the same rule
+ * catches `web_search` from pi-web-access, a provider that renames it, and the
+ * `mcp__radius__tools_webSearch_run` shape of an MCP server. `source_check` and
+ * `fetch_content` have no separator-free variant to confuse them with anything else.
+ */
+export const isWebToolName = (name: unknown): boolean => {
+  if (typeof name !== "string") return false;
+  const normalised = name.toLowerCase().replace(/[^a-z]/g, "");
+  return normalised.includes("websearch") || normalised.includes("fetchcontent") || normalised.includes("sourcecheck");
+};
+
 /** The memory indicator, reduced to its emoji, on the top bar's left side. */
 export const MEMORY_STATUS_KEY = "agentmemory";
 
@@ -227,13 +249,14 @@ export const plainWidth = (text: string): number => text.replace(/\x1b\[[0-9;]*m
  */
 export const renderTopBar = (
   theme: Theme,
-  parts: { memory?: string; leanCtx?: boolean; usages: string[] },
+  parts: { memory?: string; web?: boolean; leanCtx?: boolean; usages: string[] },
   width: number,
 ): string => {
   // Left-packed, in a fixed order: a mark that is absent takes no room, so the next one
   // moves into its place instead of leaving a hole.
   const marks = [
     memoryMark(theme, parts.memory),
+    parts.web ? theme.fg("accent", WEB_MARK) : "",
     parts.leanCtx ? theme.fg("accent", LEAN_CTX_MARK) : "",
   ].filter(Boolean);
   const left = marks.join(" ");

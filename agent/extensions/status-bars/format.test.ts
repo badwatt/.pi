@@ -19,6 +19,8 @@ import {
   renderTopBar,
   renderRule,
   LEAN_CTX_MARK,
+  isWebToolName,
+  WEB_MARK,
   BRANCH_MARK,
   renderBranch,
   contextBar,
@@ -167,12 +169,29 @@ test("the memory mark is its emoji, and the colour is the state", () => {
 });
 
 test("the top bar packs its marks leftwards, in a fixed order", () => {
-  // brain > lean-ctx, and an absent mark takes no room: the next one moves into its
-  // place rather than leaving a hole.
+  // brain > compass > feather, and an absent mark takes no room: the next one moves
+  // into its place rather than leaving a hole.
   assert.equal(renderTopBar(theme, { usages: [] }, 30).trim(), "");
 
-  const all = renderTopBar(theme, { memory: "🧠 agentmemory", leanCtx: true, usages: [] }, 40);
-  assert.match(all, new RegExp(`^\\[accent:🧠\\] \\[accent:${LEAN_CTX_MARK}\\] *$`), "left-packed");
+  const all = renderTopBar(
+    theme,
+    { memory: "🧠 agentmemory", web: true, leanCtx: true, usages: [] },
+    60,
+  );
+  assert.match(
+    all,
+    new RegExp(`^\\[accent:🧠\\] \\[accent:${WEB_MARK}\\] \\[accent:${LEAN_CTX_MARK}\\] *$`),
+    "the compass sits between the brain and the feather",
+  );
+
+  // The compass is momentary: no web call in flight means no mark, and the feather
+  // takes the column next to the brain.
+  const idle = renderTopBar(theme, { memory: "🧠 agentmemory", leanCtx: true, usages: [] }, 40);
+  assert.match(idle, new RegExp(`^\\[accent:🧠\\] \\[accent:${LEAN_CTX_MARK}\\] *$`));
+
+  // No brain: the compass takes the first column instead of leaving a hole.
+  const onlyWeb = renderTopBar(theme, { web: true, usages: [] }, 20);
+  assert.match(onlyWeb, new RegExp(`^\\[accent:${WEB_MARK}\\] *$`));
 
   // No brain: the feather takes the first column instead of leaving a hole.
   const onlyLean = renderTopBar(theme, { leanCtx: true, usages: [] }, 20);
@@ -181,6 +200,17 @@ test("the top bar packs its marks leftwards, in a fixed order", () => {
   // The memory mark keeps its own state: published off means no mark at all.
   const off = renderTopBar(theme, { memory: "🧠 agentmemory off", leanCtx: true, usages: [] }, 20);
   assert.ok(off.startsWith(`[accent:${LEAN_CTX_MARK}]`), "an off memory leaves the feather first");
+});
+
+test("only web search and fetch tool names turn the compass", () => {
+  for (const name of ["web_search", "fetch_content", "source_check", "mcp__radius__tools_webSearch_run"]) {
+    assert.equal(isWebToolName(name), true, name);
+  }
+  // A name that merely contains "search" is not a web call: `ctx_search` and a
+  // repo-code search run locally and must not turn the compass.
+  for (const name of ["ctx_search", "search_code", "grep", "fetch_github", "", null, undefined]) {
+    assert.equal(isWebToolName(name), false, String(name));
+  }
 });
 
 test("the top row has no mark when memory is not working", () => {

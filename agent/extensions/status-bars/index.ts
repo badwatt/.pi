@@ -27,6 +27,7 @@ import {
   shortenCwd,
   usageStatuses,
   USAGE_STATUS_KEYS,
+  isWebToolName,
   type ModelRef,
 } from "./format.js";
 const RENDER_INTERVAL_MS = 30_000;
@@ -65,6 +66,8 @@ type FooterState = {
    * the set only changes with a reload.
    */
   leanCtx: boolean;
+  /** Web tools in flight; the compass shows while this is above zero. */
+  webCalls: number;
 };
 const state: FooterState = {
   model: null,
@@ -81,6 +84,7 @@ const state: FooterState = {
   topMemory: undefined,
   topUsages: [],
   leanCtx: false,
+  webCalls: 0,
 };
 const requestRender = (): void => state.footer?.tui.requestRender();
 const resetTimings = (): void => {
@@ -280,13 +284,14 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
       state.usageTui = _tui as { requestRender?: () => void };
       const renderRow = (width: number): string[] => {
         const hasBar =
-          state.topUsages.length > 0 || Boolean(state.topMemory) || state.leanCtx;
+          state.topUsages.length > 0 || Boolean(state.topMemory) || state.leanCtx || state.webCalls > 0;
         const bar = hasBar
           ? [truncateToWidth(
               renderTopBar(
                 theme,
                 {
                   ...(state.topMemory ? { memory: state.topMemory } : {}),
+                  web: state.webCalls > 0,
                   leanCtx: state.leanCtx,
                   usages: state.topUsages,
                 },
@@ -377,6 +382,27 @@ export default function(pi: ExtensionAPI): void {
 
   pi.on("turn_end", (event) => {
     if (event.message.role === "assistant") repaintSoon();
+  });
+  /**
+   * The compass turns while a web tool runs.
+   *
+   * `tool_execution_start`/`tool_execution_end` bracket every call, including the ones
+   * `tool_call` and `tool_result` skip, so a count kept there cannot drift. A count and
+   * not a flag because parallel tool mode runs sibling calls concurrently.
+   */
+  const repaintBars = (): void => {
+    requestRender();
+    state.usageTui?.requestRender?.();
+  };
+  pi.on("tool_execution_start", (event) => {
+    if (!isWebToolName(event.toolName)) return;
+    state.webCalls += 1;
+    repaintBars();
+  });
+  pi.on("tool_execution_end", (event) => {
+    if (!isWebToolName(event.toolName)) return;
+    state.webCalls = Math.max(0, state.webCalls - 1);
+    repaintBars();
   });
   pi.on("model_select", (event) => {
     state.model = (event.model as ModelRef | null) ?? null;
