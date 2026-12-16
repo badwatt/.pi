@@ -46,11 +46,8 @@
     }
   },
   "enabledModels": [
-    "minimax/*",
-    "ollama-cloud/*",
-    "openai-codex/*",
-    "opencode-go/*",
-    "radius/*"
+    "ollama-cloud/deepseek-v4.1-flash",
+    "openai-codex/gpt-6.3-astra"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
