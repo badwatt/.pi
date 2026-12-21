@@ -15,13 +15,13 @@ tree lives under `extensions/` so it can be edited here. The npm entry was remov
 
 pi-goal-x's own questionnaire module (`extensions/questionnaire/`, `goal-dialog-fit.ts`,
 `goal-dialog-controls.ts`) was deleted. Drafting questions and proposal confirmations now use
-**ask-user-question's dialog**:
+**the questionnaire extension's dialog**:
 
-- `../ask-user-question/lib/questionnaire/questionnaire-view.ts` — the view itself
+- `../questionnaire/lib/questionnaire/questionnaire-view.ts` — the view itself
   (tab strip, `ctrl+h`/`ctrl+l`/Tab switching, warning-coloured selected option, preview pane).
-- `../ask-user-question/lib/questionnaire/present.ts` — the dock-swapped component with
+- `../questionnaire/lib/questionnaire/present.ts` — the dock-swapped component with
   accent borders, shared with `ask_user_question`.
-- `../ask-user-question/lib/questionnaire/dialogs.ts` — the per-question native-dialog
+- `../questionnaire/lib/questionnaire/dialogs.ts` — the per-question native-dialog
   fallback for non-TUI hosts.
 
 `extensions/goal-questionnaire-adapter.ts` maps between pi-goal-x's question/answer shapes and

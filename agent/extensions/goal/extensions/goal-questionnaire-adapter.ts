@@ -3,8 +3,8 @@
  * QuestionnaireView shapes from ask-user-question. Kept free of runtime
  * imports so the mapping can be unit-tested without loading Pi.
  */
-import type { QuestionData } from "../../ask-user-question/lib/questionnaire/schema.ts";
-import type { QuestionnaireResult } from "../../ask-user-question/lib/questionnaire/questionnaire-view.ts";
+import type { QuestionData } from "../../questionnaire/lib/questionnaire/schema.ts";
+import type { QuestionnaireResult } from "../../questionnaire/lib/questionnaire/questionnaire-view.ts";
 
 export type GoalDraftingFocus = "goal" | "sisyphus";
 

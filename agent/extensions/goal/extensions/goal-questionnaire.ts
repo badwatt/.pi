@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { askThroughDialogs, supportsQuestionDialogs } from "../../ask-user-question/lib/questionnaire/dialogs.ts";
-import { createQuestionnaireComponent } from "../../ask-user-question/lib/questionnaire/present.ts";
-import type { QuestionnaireResult } from "../../ask-user-question/lib/questionnaire/questionnaire-view.ts";
+import { askThroughDialogs, supportsQuestionDialogs } from "../../questionnaire/lib/questionnaire/dialogs.ts";
+import { createQuestionnaireComponent } from "../../questionnaire/lib/questionnaire/present.ts";
+import type { QuestionnaireResult } from "../../questionnaire/lib/questionnaire/questionnaire-view.ts";
 import {
 	fromQuestionnaireResult,
 	toQuestionnaireQuestions,

@@ -1,4 +1,4 @@
-# ask-user-question
+# questionnaire
 
 A native questionnaire tool for the agent: one to four questions rendered together,
 each with two to four authored options plus a free-text row, so a model that needs a
