@@ -29,11 +29,36 @@ export const GOAL_COMMANDS = [
 	command("goal-recovery", () => t("Recover goal files"), () => t("Inspect recovery information; repair requires confirmation.")),
 	command("goal-focus", () => t("Focus a goal"), () => t("Choose the goal this session works on.")),
 	command("goal-unfocus", () => t("Unfocus the goal"), () => t("Detach this session, leaving the shared goal open.")),
-	command("goal-settings", () => t("Goal settings"), () => t("Open settings. /goal-settings always remains available.")),
+	command("goal-settings", () => t("Goal settings"), () => t("Open settings. /goal settings always remains available.")),
 	command("goal-cancel", () => t("Cancel a draft"), () => t("Cancel the guided draft without creating a goal.")),
 ] as const;
 export type GoalCommandId = typeof GOAL_COMMANDS[number][0];
 export type GoalCommands = Partial<Record<GoalCommandId, string[]>>;
+
+/**
+ * Default invocation paths: only two Pi command roots exist — `/goal` (every
+ * action as a subcommand, and no argument opens the menu) and `/sisyphus`.
+ * A settings `commands` entry overrides any action's paths.
+ */
+const DEFAULT_COMMAND_PATHS: Record<GoalCommandId, string[]> = {
+	"goal": ["goal"],
+	"sisyphus": ["sisyphus"],
+	"goal-direct": ["goal direct"],
+	"sisyphus-direct": ["sisyphus direct"],
+	"goal-tweak": ["goal tweak"],
+	"goal-pause": ["goal pause"],
+	"goal-resume": ["goal resume"],
+	"goal-clear": ["goal clear"],
+	"goal-delete": ["goal delete"],
+	"goal-list": ["goal list"],
+	"goal-status": ["goal status"],
+	"goal-refresh": ["goal refresh"],
+	"goal-recovery": ["goal recovery"],
+	"goal-focus": ["goal focus"],
+	"goal-unfocus": ["goal unfocus"],
+	"goal-settings": ["goal settings"],
+	"goal-cancel": ["goal cancel"],
+};
 
 /** What each command's slash entry says in the command palette. Commands are registered in this order. */
 const COMMAND_DESCRIPTIONS: Record<GoalCommandId, () => string> = {
@@ -68,13 +93,13 @@ export function parseCommandPaths(value: unknown): string[] | undefined {
 	return paths.every((route): route is string => route !== undefined) ? [...new Set(paths)] : undefined;
 }
 export function commandPaths(commands: GoalCommands | undefined, id: GoalCommandId): string[] {
-	return commands?.[id] ?? [id];
+	return commands?.[id] ?? DEFAULT_COMMAND_PATHS[id];
 }
 
 export interface GoalCommandRoute { path: string; id: GoalCommandId }
 export function commandRoutes(commands: GoalCommands | undefined): GoalCommandRoute[] {
 	const routes = GOAL_COMMANDS.flatMap(([id]) => commandPaths(commands, id).map(path => ({ path, id })));
-	if (!routes.some(route => route.path === "goal-settings")) routes.push({ path: "goal-settings", id: "goal-settings" });
+	if (!routes.some(route => route.id === "goal-settings")) routes.push({ path: "goal-settings", id: "goal-settings" });
 	return routes.sort((a, b) => b.path.length - a.path.length);
 }
 export function commandProblems(commands: GoalCommands | undefined, occupiedRoots: readonly string[] = []): string[] {
@@ -111,7 +136,7 @@ export function registerCommandRoots(
 ): void {
 	const routes = commandRoutes(commands);
 	const roots = (Object.keys(COMMAND_DESCRIPTIONS) as GoalCommandId[]).flatMap(id => commandPaths(commands, id).map(route => route.split(" ")[0]!));
-	for (const root of new Set([...roots, "goal-settings"])) {
+	for (const root of new Set(roots)) {
 		const rootRoutes = routes.filter(route => route.path.split(" ")[0] === root);
 		const direct = rootRoutes.find(route => route.path === root);
 		pi.registerCommand(root, {

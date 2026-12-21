@@ -1,11 +1,15 @@
 # goal
 
-Long-running goals for Pi: `/goal` drafts a regular goal and `/sisyphus` an ordered one, with
-clarification, task planning, confirmation, persistent progress on disk, and an optional
-independent completion auditor. Commands: `/goal`, `/sisyphus`, `/goal-direct`, `/sisyphus-direct`,
-`/goal-tweak`, `/goal-pause`, `/goal-resume`, `/goal-clear`, `/goal-list`, `/goal-status`,
-`/goal-refresh`, `/goal-recovery`, `/goal-focus`, `/goal-unfocus`, `/goal-settings`,
-`/goal-cancel`. Tools: `goal_questionnaire` and the drafting/proposal tools.
+Long-running goals for Pi: `/goal <text>` drafts a regular goal and `/sisyphus <text>` an
+ordered one, with clarification, task planning, confirmation, persistent progress on disk,
+and an optional independent completion auditor. There are only **two** Pi command roots:
+`/goal` (no arguments opens the goal menu; subcommands cover everything else: `/goal direct
+<text>`, `/goal tweak`, `/goal pause`, `/goal resume [text]`, `/goal clear`, `/goal delete`,
+`/goal list`, `/goal status [verbose|health]`, `/goal refresh`, `/goal recovery [repair]`,
+`/goal focus`, `/goal unfocus`, `/goal cancel`, `/goal settings [controls]`) and `/sisyphus`
+(`/sisyphus <text>`, `/sisyphus direct <text>`). Any first word that is not a subcommand is
+goal text: `/goal build the login page` starts that draft. Tools: `goal_questionnaire` and
+the drafting/proposal tools.
 
 **Vendored** from upstream (MIT, see `LICENSE`): its `extensions/` tree lives under
 `extensions/` so it can be edited here. It was removed from the npm packages in

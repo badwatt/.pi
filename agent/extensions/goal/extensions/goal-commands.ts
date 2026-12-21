@@ -3,6 +3,7 @@ import { sharedRequestTrace } from "./goal-request-trace.ts";
 import { trustVerifyCommand } from "./goal-verify-command.ts";
 import { t } from "./i18n/index.ts";
 import { uiCommandHint, type GoalCommandId } from "./goal-controls.ts";
+import { GOAL_COMMANDS } from "./goal-command-table.ts";
 import { goalStorageContext, goalStoragePath, goalStorageRoot } from "./storage/goal-root.ts";
 import { existsSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -509,9 +510,46 @@ export function goalCommandInvoker(core: GoalCommandsCore): GoalCommandInvoker["
 		await startGoalDrafting(core, ctx, "tweak", trimmed, currentGoal);
 	}
 
+	/** One menu for everything: `/goal` with no arguments lists every action. */
+	async function openGoalMenu(ctx: ExtensionContext): Promise<void> {
+		if (!ctx.hasUI) {
+			ctx.ui.notify(buildGoalListText(core.state.goalsById, core.state.focusedGoalId), "info");
+			return;
+		}
+		const entries: GoalCommandId[] = [
+			"goal", "sisyphus", "goal-status", "goal-list", "goal-focus", "goal-unfocus",
+			"goal-pause", "goal-resume", "goal-tweak", "goal-clear", "goal-delete",
+			"goal-direct", "sisyphus-direct", "goal-refresh", "goal-recovery", "goal-cancel", "goal-settings",
+		];
+		const labels = entries.map((id) => GOAL_COMMANDS.find(([cid]) => cid === id)?.[1] ?? id);
+		const picked = await ctx.ui.select(t("Goal"), labels);
+		if (!picked) return;
+		const id = entries[labels.indexOf(picked)];
+		if (!id) return;
+		if (id === "goal" || id === "sisyphus") {
+			await startGoalDrafting(core, ctx, id, "");
+			return;
+		}
+		let args = "";
+		if (id === "goal-direct" || id === "sisyphus-direct") {
+			const value = await ctx.ui.input(t("Goal objective"), "");
+			if (value === undefined || !value.trim()) return;
+			args = value;
+		} else if (id === "goal-tweak") {
+			const value = await ctx.ui.input(t("Requested change (blank = current)"), "");
+			if (value === undefined) return;
+			args = value;
+		}
+		await actions.get(id)?.handler(args, ctx);
+	}
+
 	// /goal and /sisyphus are the guided default. -direct commands are the explicit bypass.
 	define("goal", {
 		handler: async (rawArgs, ctx) => {
+			if (!rawArgs.trim()) {
+				await openGoalMenu(ctx);
+				return;
+			}
 			await startGoalDrafting(core, ctx, "goal", rawArgs);
 		},
 	});
