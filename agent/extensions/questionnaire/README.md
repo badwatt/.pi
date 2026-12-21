@@ -82,7 +82,9 @@ Which colour?
 The focused row gets a solid rail and an accent + bold label; the rest a hairline rail. The
 description under the focused option drops its dim, because a grey line under a highlighted
 label was the least readable thing on screen and it is the explanation of the choice being
-considered. Multi-select rows use `●`/`○` instead of `[x]`/`[ ]`.
+considered. Multi-select rows use `●`/`○` instead of `[x]`/`[ ]`. A side preview pane caps at
+12 rows (or 40% of the terminal, whichever is smaller) and scrolls with `PageUp`/`PageDown`
+instead of stretching the dialog — a long goal proposal stays compact.
 
 ## Shared with `goal`
 

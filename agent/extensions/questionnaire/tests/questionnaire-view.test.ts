@@ -134,6 +134,27 @@ test("a recommended option starts focused and carries a star", () => {
   assert.equal(completed?.answers[0]?.answer, "Second");
 });
 
+test("a long preview pane scrolls instead of stretching the dialog", () => {
+  const preview = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
+  const view = new QuestionnaireView({
+    questions: [
+      {
+        question: "Pick",
+        header: "Pick",
+        options: [{ label: "a", description: "", preview }],
+      },
+    ] as never,
+    theme: theme as never,
+    keybindings: bindings(USER_MAP) as never,
+    rows: 40,
+  });
+  const lines = view.render(100);
+  // tabs + blank + capped preview (12 rows incl. the range marker) + blank + hint
+  assert.ok(lines.length <= 18, `expected a compact dialog, got ${lines.length} lines`);
+  const text = lines.join("\n");
+  assert.match(text, /\[1–11 of 50\]/, "the capped pane reports its range");
+});
+
 test("the list uses colour by role, not one hue", () => {
   const { used, theme: rec } = recording();
   const questions = [

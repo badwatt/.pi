@@ -25,6 +25,12 @@ const PREVIEW_SPLIT = 0.45;
 /** Two-space gutter between the option column and the preview pane. No divider frame. */
 const PREVIEW_GAP = "  ";
 
+/**
+ * Rows the side preview pane may take before it scrolls. A long preview (a
+ * goal proposal, a document) must not stretch the dialog to the whole
+ * terminal; PgUp/PgDn scroll the rest. */
+const PREVIEW_MAX_ROWS = 12;
+
 /** Theme surface used by the questionnaire, compatible with the Pi TUI theme. */
 export interface QuestionnaireTheme {
 	fg(color: string, text: string): string;
@@ -431,7 +437,8 @@ export class QuestionnaireView extends Container implements Focusable {
 			const left = this.renderBody(leftWidth, false);
 			const right = this.wrap(this.theme.fg("dim", preview), rightWidth);
 
-			const targetRows = Math.min(maxBodyRows, Math.max(left.lines.length, right.length));
+			const previewCap = Math.max(4, Math.min(PREVIEW_MAX_ROWS, Math.floor(terminalRows * 0.4)));
+			const targetRows = Math.min(maxBodyRows, Math.max(left.lines.length, Math.min(right.length, previewCap)));
 			const isScrollable = right.length > targetRows;
 			this.previewScrollable = isScrollable;
 
