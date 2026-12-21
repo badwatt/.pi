@@ -1,7 +1,7 @@
 /**
  * The TUI presentation shared by every caller of the questionnaire: the view,
  * its keyboard/mouse interaction container, and the accent borders. Used by
- * `ask_user_question` and by pi-goal-x's drafting dialogs.
+ * `ask_user_question` and by goal's drafting dialogs.
  */
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import { createNativeFullscreenInteraction } from "../native-fullscreen-interaction.ts";

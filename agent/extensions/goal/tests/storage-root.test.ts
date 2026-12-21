@@ -14,7 +14,7 @@ test("goals default to per-session storage and move to the project when goalsInP
 		const cwd = join(base, "project");
 		mkdirSync(join(cwd, ".pi"), { recursive: true });
 		process.env.PI_CODING_AGENT_DIR = agent;
-		writeFileSync(join(cwd, ".pi", "pi-goal-x-settings.json"), "{}\n");
+		writeFileSync(join(cwd, ".pi", "goal-settings.json"), "{}\n");
 		invalidateGoalSettingsCache();
 		clearGoalStorageRootCache();
 
@@ -26,7 +26,7 @@ test("goals default to per-session storage and move to the project when goalsInP
 		assert.equal(rootTwo, join(agent, "goal-sessions", "s2"));
 		assert.notEqual(rootOne, rootTwo);
 
-		writeFileSync(join(cwd, ".pi", "pi-goal-x-settings.json"), JSON.stringify({ goalsInProject: true }));
+		writeFileSync(join(cwd, ".pi", "goal-settings.json"), JSON.stringify({ goalsInProject: true }));
 		invalidateGoalSettingsCache();
 		clearGoalStorageRootCache();
 		assert.equal(goalStorageRoot(ctxOne), join(cwd, ".pi", "goals"));

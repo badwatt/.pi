@@ -91,7 +91,7 @@ function parseAuditorAnswer(answer: string | undefined, fallback: boolean): bool
  * Shared question UI used by both the agent-callable goal_questionnaire tool and
  * the internal draft-confirm prompt. The dialog is ask-user-question's
  * QuestionnaireView (tabs, ctrl+h/l switching, preview pane) instead of
- * pi-goal-x's own questionnaire module.
+ * goal's own questionnaire module.
  */
 export async function runGoalQuestionnaire(
 	ctx: ExtensionContext,

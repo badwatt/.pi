@@ -2,8 +2,8 @@
  * Settings files: where the global and project layers live, reading them from
  * disk, and the cache that keeps repeated loads free of I/O.
  *
- *     global:  ${PI_CODING_AGENT_DIR:-~/.pi/agent}/pi-goal-x-settings.json
- *     project: <cwd>/.pi/pi-goal-x-settings.json
+ *     global:  ${PI_CODING_AGENT_DIR:-~/.pi/agent}/goal-settings.json
+ *     project: <cwd>/.pi/goal-settings.json
  *
  * Overrides: PI_GOAL_GLOBAL_SETTINGS_FILE and PI_GOAL_SETTINGS_FILE.
  */

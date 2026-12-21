@@ -69,7 +69,7 @@ export class RequestTrace {
 	}
 }
 
-const SHARED = Symbol.for("pi-goal-x.requestTrace");
+const SHARED = Symbol.for("goal.requestTrace");
 
 export function sharedRequestTrace(): RequestTrace {
 	const holder = globalThis as unknown as Record<symbol, RequestTrace | undefined>;

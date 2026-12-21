@@ -7,13 +7,13 @@ independent completion auditor. Commands: `/goal`, `/sisyphus`, `/goal-direct`, 
 `/goal-refresh`, `/goal-recovery`, `/goal-focus`, `/goal-unfocus`, `/goal-settings`,
 `/goal-cancel`. Tools: `goal_questionnaire` and the drafting/proposal tools.
 
-**Vendored** from the npm package `pi-goal-x@0.37.1` (MIT, see `LICENSE`): its `extensions/`
-tree lives under `extensions/` so it can be edited here. The npm entry was removed from
+**Vendored** from upstream (MIT, see `LICENSE`): its `extensions/` tree lives under
+`extensions/` so it can be edited here. It was removed from the npm packages in
 `settings.json`; this directory is the only copy Pi loads.
 
 ## Dialog replacement
 
-pi-goal-x's own questionnaire module (`extensions/questionnaire/`, `goal-dialog-fit.ts`,
+goal's own questionnaire module (`extensions/questionnaire/`, `goal-dialog-fit.ts`,
 `goal-dialog-controls.ts`) was deleted. Drafting questions and proposal confirmations now use
 **the questionnaire extension's dialog**:
 
@@ -24,7 +24,7 @@ pi-goal-x's own questionnaire module (`extensions/questionnaire/`, `goal-dialog-
 - `../questionnaire/lib/questionnaire/dialogs.ts` — the per-question native-dialog
   fallback for non-TUI hosts.
 
-`extensions/goal-questionnaire-adapter.ts` maps between pi-goal-x's question/answer shapes and
+`extensions/goal-questionnaire-adapter.ts` maps between goal's question/answer shapes and
 the view's: `question.context` becomes the option preview, a context on a question with no
 options is appended to its text, `recommended` pre-focuses the option and marks it `★`, and
 goal options carry an empty description (the view skips that line). The auditor toggle that
@@ -35,7 +35,7 @@ audit/task-list choice overlay (`widgets/choice-dialog.ts`), which still reads
 
 ## Settings
 
-Goal settings stay in `~/.pi/agent/pi-goal-x-settings.json` (and `.pi/pi-goal-x-settings.json`
+Goal settings stay in `~/.pi/agent/goal-settings.json` (and `.pi/goal-settings.json`
 per project); the name is kept so existing configuration keeps working. The questionnaire no
 longer reads `keybindings.dialog` — the shared view owns its keys (`Tab`/`ctrl+h`/`ctrl+l`
 switch questions, arrows move, `enter` selects, `esc` cancels, `pgup`/`pgdn` scroll a

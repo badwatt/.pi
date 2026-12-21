@@ -4,7 +4,7 @@
  * Read-only inspection of a session JSONL's persisted continuation
  * checkpoints. Pre-fix sessions accumulated one FULL continuation prompt per
  * auto-continue turn (~6.4K chars each); v2 checkpoints are bounded markers.
- * The report quantifies what an offline repair with pi-goal-x-recover would
+ * The report quantifies what an offline repair with goal-recover would
  * save. This module never writes anything.
  */
 
@@ -124,7 +124,7 @@ export function formatCheckpointHealthReport(health: CheckpointHealth, sessionFi
 	lines.push(`  projected content after recovery: ${formatChars(projectedContentCharsAfterRecovery(health))}`);
 	if (health.legacyFull > 0 && sessionFile) {
 		lines.push("  close Pi, then run:");
-		lines.push(`    pi-goal-x-recover --session <path> --dry-run`);
+		lines.push(`    goal-recover --session <path> --dry-run`);
 	}
 	return lines.join("\n");
 }

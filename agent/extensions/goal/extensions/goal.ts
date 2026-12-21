@@ -16,7 +16,7 @@ export default async function goalExtension(pi: ExtensionAPI, ...rest: unknown[]
 	let shell: { default: (pi: ExtensionAPI, ...rest: never[]) => unknown };
 	if (fs.existsSync(built)) {
 		// pi's packages are handed to the compiled code, so it shares pi's own copies.
-		(globalThis as Record<symbol, unknown>)[Symbol.for("pi-goal-x.host")] = {
+		(globalThis as Record<symbol, unknown>)[Symbol.for("goal.host")] = {
 			"@earendil-works/pi-ai": ai, "@earendil-works/pi-coding-agent": agent, "@earendil-works/pi-tui": tui, typebox,
 		};
 		// The time in the address makes a reload pick up a new build.

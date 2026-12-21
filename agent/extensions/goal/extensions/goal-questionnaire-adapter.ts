@@ -1,5 +1,5 @@
 /**
- * Pure mapping between pi-goal-x's drafting questions and the shared
+ * Pure mapping between goal's drafting questions and the shared
  * QuestionnaireView shapes from ask-user-question. Kept free of runtime
  * imports so the mapping can be unit-tested without loading Pi.
  */
@@ -65,7 +65,7 @@ export function toQuestionnaireQuestions(questions: GoalQuestionnaireQuestion[])
 	});
 }
 
-/** Translate the shared view's result back to pi-goal-x's answer shape. */
+/** Translate the shared view's result back to goal's answer shape. */
 export function fromQuestionnaireResult(
 	questions: GoalQuestionnaireQuestion[],
 	result: QuestionnaireResult,

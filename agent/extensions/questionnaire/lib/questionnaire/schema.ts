@@ -50,7 +50,7 @@ export interface QuestionData {
   multiSelect?: boolean;
   /**
    * Index of the recommended option, for callers embedding the view directly
-   * (such as pi-goal-x). Not part of the tool schema: the model cannot set it.
+   * (such as goal). Not part of the tool schema: the model cannot set it.
    */
   recommended?: number;
 }

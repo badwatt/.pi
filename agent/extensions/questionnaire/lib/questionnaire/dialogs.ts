@@ -1,7 +1,7 @@
 /**
  * Sequential native-dialog fallback for hosts that cannot render the TUI component
  * (interactive RPC mode). Each question is asked with `ctx.ui.select`; the free-text
- * row becomes `ctx.ui.input`. Reused by `ask_user_question` and by pi-goal-x.
+ * row becomes `ctx.ui.input`. Reused by `ask_user_question` and by goal.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CUSTOM_ROW_LABEL, type QuestionData } from "./schema.ts";

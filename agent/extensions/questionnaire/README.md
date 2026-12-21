@@ -88,7 +88,7 @@ instead of stretching the dialog — a long goal proposal stays compact.
 
 ## Shared with `goal`
 
-The `goal` extension (vendored pi-goal-x) renders its drafting questions and proposal
+The `goal` extension (vendored goal) renders its drafting questions and proposal
 confirmations with this view instead of its own dialog: `present.ts` exports
 `createQuestionnaireComponent` (the view inside accent borders with the native dock swap) and
 `dialogs.ts` exports `askThroughDialogs` (the per-question fallback). The view also accepts an

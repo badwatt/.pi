@@ -222,26 +222,26 @@ export function resolveAgentDir(env: NodeJS.ProcessEnv = process.env, homeDir: s
 
 /**
  * Global settings path: PI_GOAL_GLOBAL_SETTINGS_FILE if set (absolute or
- * relative to homeDir), else <agentDir>/pi-goal-x-settings.json.
+ * relative to homeDir), else <agentDir>/goal-settings.json.
  */
 export function goalGlobalSettingsPath(env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): string {
 	const override = asNonEmptyString(env[PI_GOAL_GLOBAL_SETTINGS_FILE_ENV]);
 	if (override) {
 		return path.isAbsolute(override) ? path.normalize(override) : path.resolve(homeDir, override);
 	}
-	return path.join(resolveAgentDir(env, homeDir), "pi-goal-x-settings.json");
+	return path.join(resolveAgentDir(env, homeDir), "goal-settings.json");
 }
 
 /**
  * Project settings path: PI_GOAL_SETTINGS_FILE if set (absolute or relative
- * to cwd), else <cwd>/.pi/pi-goal-x-settings.json.
+ * to cwd), else <cwd>/.pi/goal-settings.json.
  */
 export function goalSettingsPath(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
 	const override = asNonEmptyString(env[PI_GOAL_SETTINGS_FILE_ENV]);
 	if (override) {
 		return path.isAbsolute(override) ? override : path.join(cwd, override);
 	}
-	return path.join(cwd, ".pi", "pi-goal-x-settings.json");
+	return path.join(cwd, ".pi", "goal-settings.json");
 }
 
 

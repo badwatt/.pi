@@ -465,7 +465,7 @@ export class LiveTailRetention {
 	}
 }
 
-const SHARED = Symbol.for("pi-goal-x.liveRetention");
+const SHARED = Symbol.for("goal.liveRetention");
 /** Bump when the retained state changes shape, so a reload never reads an older one. */
 const SHARED_VERSION = 1;
 

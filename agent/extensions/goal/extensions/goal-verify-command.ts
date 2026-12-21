@@ -25,7 +25,7 @@ export function extractVerifyCommand(contract: string | undefined): string | und
 }
 
 function trustFile(env: NodeJS.ProcessEnv = process.env): string {
-	return path.join(resolveAgentDir(env), "pi-goal-x-trusted-verify.json");
+	return path.join(resolveAgentDir(env), "goal-trusted-verify.json");
 }
 
 function trustKey(cwd: string, command: string): string {

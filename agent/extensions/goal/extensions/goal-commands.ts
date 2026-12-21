@@ -267,7 +267,7 @@ export function goalCommandInvoker(core: GoalCommandsCore): GoalCommandInvoker["
 		}
 		// Issue #30: surface persisted-checkpoint health for this session file
 		// (read-only). Legacy full checkpoints are repairable offline with the
-		// shipped pi-goal-x-recover CLI; this command never writes.
+		// shipped goal-recover CLI; this command never writes.
 		const sessionFile = sessionFileOf(ctx);
 		const checkpointHealth = sessionFile ? readSessionCheckpointHealth(sessionFile) : null;
 		const checkpointSection = checkpointHealth && checkpointHealth.total > 0
