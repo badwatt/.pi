@@ -22,6 +22,7 @@ export const GOAL_COMMANDS = [
 	command("goal-pause", () => t("Pause the goal"), () => t("Pause the goal and stop the current turn.")),
 	command("goal-resume", () => t("Resume the goal"), () => t("Continue and renew the autonomous run allowance.")),
 	command("goal-clear", () => t("Clear the goal"), () => t("Archive the goal after confirmation.")),
+	command("goal-delete", () => t("Delete the goal"), () => t("Delete the goal permanently after confirmation.")),
 	command("goal-list", () => t("List goals"), () => t("Show the open goals in this project.")),
 	command("goal-status", () => t("Show goal status"), () => t("Show progress; accepts verbose and health.")),
 	command("goal-refresh", () => t("Refresh goal state"), () => t("Read goal files and settings again.")),
@@ -50,6 +51,7 @@ const COMMAND_DESCRIPTIONS: Record<GoalCommandId, () => string> = {
 	"goal-settings": () => t("Goal settings and controls; accepts controls for commands, keys and pause order."),
 	"goal-tweak": () => t("Revise the current goal or its token budget with confirmation."),
 	"goal-clear": () => t("Archive the current goal after confirmation (user-owned abandonment)."),
+	"goal-delete": () => t("Delete the current goal permanently (file removed, cannot be undone)."),
 	"goal-pause": () => t("Pause the currently running goal and stop its turn."),
 	"goal-resume": () => t("Continue now and renew the configured autonomous-run allowance. Any text after the command is sent to the agent."),
 };

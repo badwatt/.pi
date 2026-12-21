@@ -3,7 +3,7 @@ import { sharedRequestTrace } from "./goal-request-trace.ts";
 import { trustVerifyCommand } from "./goal-verify-command.ts";
 import { t } from "./i18n/index.ts";
 import { uiCommandHint, type GoalCommandId } from "./goal-controls.ts";
-import { goalStoragePath, goalStorageRoot } from "./storage/goal-root.ts";
+import { goalStorageContext, goalStoragePath, goalStorageRoot } from "./storage/goal-root.ts";
 import { existsSync } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { extractVerificationContract, sisyphusObjectiveSufficient } from "./goal-contract.ts";
@@ -18,7 +18,7 @@ import { clearGoalCommandMessage } from "./goal-policy.ts";
 import { invalidateGoalLedgerCache, readGoalLedger } from "./goal-ledger.ts";
 import { invalidateGoalSettingsCache } from "./settings/files.ts";
 import { loadGoalSettings, effectiveSettingsReport } from "./settings/resolve.ts";
-import { invalidateGoalPoolCache, readActiveGoalPool, refreshActiveGoalPool } from "./storage/goal-files.ts";
+import { ARCHIVED_GOALS_DIR, GOALS_DIR, invalidateGoalPoolCache, readActiveGoalPool, refreshActiveGoalPool, safeUnlinkGoalFile } from "./storage/goal-files.ts";
 import { nowIso, type GoalMode, type GoalRecord } from "./goal-record.ts";
 import { activeDraft, clearGoalDrafting, hasActiveDraft } from "./goal-drafting.ts";
 import { startGoalDrafting } from "./goal-draft-start.ts";
@@ -413,6 +413,39 @@ export function goalCommandInvoker(core: GoalCommandsCore): GoalCommandInvoker["
 		}
 	}
 
+	async function handleGoalDelete(ctx: ExtensionContext): Promise<void> {
+		core.reconcileFocusedGoalFromDisk(ctx);
+		if (await pickWhenUnfocused(ctx, t("Delete which open goal?")) === "cancelled") return;
+		if (!core.state.goal) {
+			ctx.ui.notify(t("No goal is set to delete."), "warning");
+			return;
+		}
+		const target = core.state.goal;
+		const focusToken = core.state.focusToken(target.id);
+		if (!ctx.hasUI) {
+			ctx.ui.notify(t("Run {command} in an interactive session to confirm deleting: {summary}", { command: uiCommandHint("goal-delete", core.loadedCommands), summary: oneLineSummary(target) }), "warning");
+			return;
+		}
+		const confirmed = await ctx.ui.confirm(t("Delete goal permanently?"), `${oneLineSummary(target)}\n${t("Its file is removed; this cannot be undone.")}`);
+		if (!confirmed) {
+			ctx.ui.notify(t("Goal delete cancelled."), "info");
+			return;
+		}
+		core.reconcileFocusedGoalFromDisk(ctx);
+		if (!core.state.isTokenCurrent(focusToken) || !core.state.goal || core.state.goal.id !== target.id) {
+			ctx.ui.notify(t("Goal changed while confirming; nothing was deleted."), "warning");
+			return;
+		}
+		core.goalService.flushTurn(ctx);
+		const storage = goalStorageContext(ctx);
+		for (const [dir, rel] of [[GOALS_DIR, target.activePath], [ARCHIVED_GOALS_DIR, target.archivedPath]] as const) {
+			if (!rel) continue;
+			try { safeUnlinkGoalFile(storage, dir, rel); } catch { /* already gone */ }
+		}
+		core.focus.setGoal(null, ctx, false, "cleared");
+		ctx.ui.notify(t("Goal deleted permanently."), "info");
+	}
+
 	async function handleGoalClear(ctx: ExtensionContext): Promise<void> {
 		core.reconcileFocusedGoalFromDisk(ctx);
 		if (await pickWhenUnfocused(ctx, t("Clear which open goal?")) === "cancelled") return;
@@ -550,6 +583,11 @@ export function goalCommandInvoker(core: GoalCommandsCore): GoalCommandInvoker["
 	define("goal-clear", {
 		handler: async (_rawArgs, ctx) => {
 			await handleGoalClear(ctx);
+		},
+	});
+	define("goal-delete", {
+		handler: async (_rawArgs, ctx) => {
+			await handleGoalDelete(ctx);
 		},
 	});
 	define("goal-pause", {

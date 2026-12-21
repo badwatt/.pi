@@ -116,6 +116,7 @@ function resolvedSettingsSnapshot(cwd: string, env: NodeJS.ProcessEnv): Settings
 		showAutonomousRuns: top("showAutonomousRuns", true),
 		showContextUsage: top("showContextUsage", false),
 		hideUnfocusedPrompt: top("hideUnfocusedPrompt", false),
+		goalsInProject: top("goalsInProject", false),
 		goalsRoot: top("goalsRoot", undefined, "PI_GOAL_ROOT", env.PI_GOAL_ROOT),
 		locale: top("locale", undefined, "PI_GOAL_LOCALE", env.PI_GOAL_LOCALE),
 		stallTimeoutMinutes: top("stallTimeoutMinutes", 0),

@@ -137,6 +137,7 @@ export interface GoalSettingsLayer {
 	hideUnfocusedBanner?: boolean;
 	/** Issue #72: suppress the model-facing [PI GOAL UNFOCUSED] prompt (default false). */
 	hideUnfocusedPrompt?: boolean;
+	goalsInProject?: boolean;
 	goalsRoot?: string;
 	/** Issue #26: opt-in read-only blocker Oracle configuration (sparse). */
 	oracle?: GoalOracleSettingsLayer;
@@ -463,7 +464,8 @@ export function parseSettingsLayer(
 			case "hideUnfocusedBanner":
 			case "showAutonomousRuns":
 			case "showContextUsage":
-			case "hideUnfocusedPrompt": {
+			case "hideUnfocusedPrompt":
+			case "goalsInProject": {
 				const parsed = asBool(value);
 				if (parsed === undefined) {
 					if (value !== undefined) fail("invalid_value", `${key} must be true or false`, key);

@@ -2,6 +2,7 @@ bin/
 pi-web-access/
 sessions/
 tmp/
+goal-sessions/
 
 auth.json
 models-store.json

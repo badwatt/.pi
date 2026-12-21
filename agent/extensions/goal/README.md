@@ -40,3 +40,17 @@ per project); the name is kept so existing configuration keeps working. The ques
 longer reads `keybindings.dialog` — the shared view owns its keys (`Tab`/`ctrl+h`/`ctrl+l`
 switch questions, arrows move, `enter` selects, `esc` cancels, `pgup`/`pgdn` scroll a
 preview). `dialog` keys still apply to the choice overlay.
+
+## Where goals live
+
+By default each Pi **session** has its own goal pool under `<agent-dir>/goal-sessions/<sessionId>`
+(ignored by git): a new session starts with no goals, and resuming the same session finds its
+own again. `/goal-settings` has a **store goals in project (.pi/goals)** option: enabling it
+moves this session's goals (active files, archive, ledger) into the project's `.pi/goals`,
+deletes the session copy, and writes `goalsInProject: true` to the project settings file, so
+that project always stores goals there. Disabling moves them back into the current session's
+pool and removes the project override. A `goalsRoot` / `PI_GOAL_ROOT` override still wins and
+the toggle refuses to run while one is set.
+
+Goals can be removed with `/goal-clear` (archives the current goal) or **`/goal-delete`**
+(deletes the goal file permanently after confirmation; active and archived copies go).

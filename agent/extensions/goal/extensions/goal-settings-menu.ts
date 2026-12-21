@@ -14,7 +14,8 @@ import {
 	thinkingLevelChoices,
 	type AuditorChoice,
 } from "./auditor-selector.ts";
-import type { GoalToolProfile, SchedulerSlice, StateSlice } from "./goal-core-types.ts";
+import type { FocusSlice, GoalToolProfile, SchedulerSlice, ServiceSlice, StateSlice } from "./goal-core-types.ts";
+import { setProjectGoalStorage } from "./goal-storage-toggle.ts";
 
 /**
  * One declarative row table for the settings menu. Rendering and dispatch
@@ -36,6 +37,8 @@ type SettingRow = {
 /** Built when the menu opens, so labels follow the chosen language. */
 const settingRows = (): SettingRow[] => [
 	{ key: "autoSelectSingleGoal", label: "autoSelectSingleGoal", section: t("Goal behavior"), kind: "boolean" },
+	{ key: "goalsInProject", label: t("store goals in project (.pi/goals)"), section: t("Goal behavior"), kind: "boolean",
+		help: t("off: goals live in this session. on: they live in the project's .pi/goals and are shared by its sessions.") },
 	{ key: "hideUnfocusedBanner", label: "hideUnfocusedBanner", section: t("Goal behavior"), kind: "boolean" },
 	{ key: "hideUnfocusedPrompt", label: "hideUnfocusedPrompt", section: t("Goal behavior"), kind: "boolean" },
 	{ key: "disableContracts", label: "disableContracts", section: t("Goal behavior"), kind: "boolean" },
@@ -70,7 +73,7 @@ const settingRows = (): SettingRow[] => [
 
 const BOOLEAN_KEYS = new Set<string>([
 	"idleContinuationBackoff", "strictExecutionContract", "disabled", "disableTasks", "disableContracts", "autoSelectSingleGoal",
-	"auditorProjectResources", "hideUnfocusedBanner", "hideUnfocusedPrompt", "showAutonomousRuns", "showContextUsage",
+	"goalsInProject", "auditorProjectResources", "hideUnfocusedBanner", "hideUnfocusedPrompt", "showAutonomousRuns", "showContextUsage",
 ]);
 
 /** Integer settings whose minimum is 0; every other integer setting starts at 1. */
@@ -276,7 +279,7 @@ const ROW_EDITORS: Record<SettingRow["kind"], (edit: RowEdit) => Promise<void>> 
 };
 
 /** What the settings menu reads from the session, on top of what the controls dialog needs. */
-export type SettingsMenuCore = GoalControlsCore & GoalToolProfile & StateSlice<"tasksEnabled"> & SchedulerSlice<"refreshSettings">;
+export type SettingsMenuCore = GoalControlsCore & GoalToolProfile & StateSlice<"tasksEnabled" | "goalsById" | "focusedGoalId" | "focusStorageRoot" | "externalFocusRoot" | "assignFocusedGoalId"> & SchedulerSlice<"refreshSettings"> & FocusSlice<"appendEntry"> & ServiceSlice<"flushTurn">;
 
 /**
  * Writes one setting, then applies what the change affects right away: the goal
@@ -284,6 +287,18 @@ export type SettingsMenuCore = GoalControlsCore & GoalToolProfile & StateSlice<"
  * The settings menu and the host RPC both use it. Throws when the write is refused.
  */
 export function changeGoalSetting(core: SettingsMenuCore, ctx: ExtensionContext, scope: SettingsScope, mutation: SettingsMutation): void {
+	if (mutation.path.length === 1 && mutation.path[0] === "goalsInProject") {
+		const enable = mutation.op === "set" && mutation.value === true;
+		const result = setProjectGoalStorage(core, ctx, enable);
+		ctx.ui.notify(
+			t("Goals now live in {where} ({moved} goal file(s) moved).", {
+				where: enable ? t("the project (.pi/goals)") : t("this session"),
+				moved: result.moved,
+			}),
+			"info",
+		);
+		return;
+	}
 	mutateSettingsLayer({ scope, cwd: ctx.cwd, mutation });
 	const tasksEnabledNow = !loadGoalSettings(ctx.cwd).disableTasks;
 	if (tasksEnabledNow !== core.state.tasksEnabled) core.installGoalToolProfile(tasksEnabledNow);
@@ -365,6 +380,17 @@ export async function handleSettingsMenu(core: SettingsMenuCore, ctx: ExtensionC
 			const envVar = envOverrideFor(row.key as keyof GoalSettings);
 			if (envVar) {
 				ctx.ui.notify(t("{label} is read-only: overridden by the {envVar} env var.", { label: row.label, envVar }), "warning");
+				continue;
+			}
+			if (row.key === "goalsInProject") {
+				const current = snapshot.value.goalsInProject === true;
+				const cancel = t("Cancel");
+				const actions = current
+					? [t("Disable and keep goals in this session"), cancel]
+					: [t("Enable and move goals to the project (.pi/goals)"), cancel];
+				const picked = await ctx.ui.select(t("Store goals in the project folder?"), actions);
+				if (!picked || picked === cancel) continue;
+				applyMutation("project", { op: "set", path: ["goalsInProject"], value: !current });
 				continue;
 			}
 			// Per-row settings path (flat keys default to [key]; nested Blocker
