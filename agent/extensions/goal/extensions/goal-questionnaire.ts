@@ -11,6 +11,7 @@ import {
 	type GoalQuestionnaireResult,
 	type ProposalDecision,
 } from "./goal-questionnaire-adapter.ts";
+import { loadGoalSettings } from "./settings/resolve.ts";
 import { t } from "./i18n/index.ts";
 
 export type {
@@ -177,10 +178,12 @@ export async function showProposalDialog(
 	confirmationText: string,
 	focus: GoalDraftingFocus,
 	defaultAuditorEnabled?: boolean,
-): Promise<{ decision: ProposalDecision; auditorEnabled: boolean; unavailable: boolean }> {
+): Promise<{ decision: ProposalDecision; auditorEnabled: boolean; unavailable: boolean; goalsInProject?: boolean }> {
 	const headerTitle = focus === "sisyphus" ? t("Confirm Sisyphus Goal Draft") : t("Confirm Goal Draft");
 	const englishOptions = ["Confirm — create this goal now", "Continue chatting — keep refining", "Cancel — discard this draft"];
 	const options = [t("Confirm — create this goal now"), t("Continue chatting — keep refining"), t("Cancel — discard this draft")];
+	const storeInProject = loadGoalSettings(ctx.cwd).goalsInProject === true;
+	const storageOptions = [t("No — keep it in this session"), t("Yes — save it in this project (.pi/goals)")];
 	const result = await runGoalQuestionnaire(ctx, [{
 		id: "confirm",
 		question: headerTitle,
@@ -188,11 +191,20 @@ export async function showProposalDialog(
 		options,
 		recommended: 0,
 		allowCustom: false,
+	}, {
+		id: "storage",
+		question: t("Save this goal in the project folder (.pi/goals)?"),
+		options: storageOptions,
+		recommended: storeInProject ? 1 : 0,
+		allowCustom: false,
 	}], defaultAuditorEnabled !== undefined ? { defaultEnabled: defaultAuditorEnabled } : undefined);
 	const decision = proposalDecisionFromQuestionnaireResult({
 		cancelled: result.cancelled,
 		// Decide on the English option text, whatever language the dialog showed.
 		answer: englishOptions[options.indexOf(result.answers[0]?.answer ?? "")] ?? result.answers[0]?.answer,
 	});
-	return { decision, auditorEnabled: result.auditorEnabled ?? true, unavailable: result.unavailable === true };
+	const storageAnswer = result.answers.find((answer) => answer.id === "storage")?.answer;
+	const storageIndex = storageOptions.indexOf(storageAnswer ?? "");
+	const goalsInProject = result.cancelled ? undefined : storageIndex === -1 ? storeInProject : storageIndex === 1;
+	return { decision, auditorEnabled: result.auditorEnabled ?? true, unavailable: result.unavailable === true, goalsInProject };
 }

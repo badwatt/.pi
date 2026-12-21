@@ -45,7 +45,10 @@ preview). `dialog` keys still apply to the choice overlay.
 
 By default each Pi **session** has its own goal pool under `<agent-dir>/goal-sessions/<sessionId>`
 (ignored by git): a new session starts with no goals, and resuming the same session finds its
-own again. `/goal-settings` has a **store goals in project (.pi/goals)** option: enabling it
+own again. When a goal draft is confirmed, the dialog also asks **Save this goal in the project
+folder (.pi/goals)?** (pre-selected from the current setting): choosing yes switches to project
+storage (and moves existing goals there); choosing no keeps them in the session. `/goal-settings`
+also has a **store goals in project (.pi/goals)** option: enabling it
 moves this session's goals (active files, archive, ledger) into the project's `.pi/goals`,
 deletes the session copy, and writes `goalsInProject: true` to the project settings file, so
 that project always stores goals there. Disabling moves them back into the current session's

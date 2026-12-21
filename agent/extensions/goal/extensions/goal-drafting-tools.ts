@@ -10,6 +10,7 @@ import { canContinueAfterTurn, goalTextResult } from "./goal-format.ts";
 import { budgetReached } from "./goal-accounting.ts";
 import { buildGoalCreatedReport, formatGoalBudget } from "./goal-policy.ts";
 import { loadGoalSettings } from "./settings/resolve.ts";
+import { setProjectGoalStorage } from "./goal-storage-toggle.ts";
 import type { GoalQuestionnaireQuestion, ProposalDecision } from "./goal-questionnaire.ts";
 import { currentTaskIdIsPending, nowIso, validateTokenBudgetInput, type GoalRecord, type GoalTaskList } from "./goal-record.ts";
 import type { GoalLedgerEvent } from "./goal-ledger.ts";
@@ -17,6 +18,7 @@ import { trustVerifyCommand } from "./goal-verify-command.ts";
 import type {
 	GoalClockReset,
 	GoalDiskSync,
+	FocusSlice,
 	GoalFocusedGoalAccess,
 	GoalLoadedCommands,
 	GoalModalAccess,
@@ -42,8 +44,9 @@ type DraftingToolsCore = HostSlice<"registerTool" | "appendEntry"> &
 	GoalLoadedCommands &
 	GoalClockReset &
 	GoalRecordWriter &
-	StateSlice<"tasksEnabled"> &
-	ServiceSlice<"isTurnBuffered" | "flushForAudit"> &
+	StateSlice<"tasksEnabled" | "goalsById" | "focusedGoalId" | "focusStorageRoot" | "externalFocusRoot" | "assignFocusedGoalId"> &
+	ServiceSlice<"isTurnBuffered" | "flushForAudit" | "flushTurn"> &
+	FocusSlice<"appendEntry"> &
 	LifecycleSlice<"create"> &
 	ProgressSlice<"begin"> &
 	RuntimeSlice<"armPostBudgetReminder" | "consumePostBudgetReminder"> &
@@ -350,7 +353,7 @@ function registerProposeTool(core: DraftingToolsCore): void {
 			const budgetSummary = target ? `Current ${formatGoalBudget(target.tokenBudget)}\nProposed ${formatGoalBudget(proposedBudget)}` : formatGoalBudget(proposedBudget);
 			if (draft.mode === "sisyphus" && !sisyphusObjectiveSufficient(objective)) return reply("A Sisyphus goal needs ordered steps with explicit per-step done criteria. Refine the objective with numbered steps (1) ..., 2) ...) or Step N: blocks before proposing again.");
 			const { DIALOG_UNAVAILABLE_HINT, proposalDialogFailureMessage, shouldAutoConfirmProposal, showProposalDialog } = await loadQuestionnaire();
-			let confirmation: { decision: ProposalDecision; auditorEnabled: boolean; unavailable: boolean };
+			let confirmation: { decision: ProposalDecision; auditorEnabled: boolean; unavailable: boolean; goalsInProject?: boolean };
 			if (shouldAutoConfirmProposal({ hasUI: ctx.hasUI, autoConfirmEnv: process.env.PI_GOAL_AUTO_CONFIRM })) {
 				confirmation = { decision: "confirm" as const, auditorEnabled: draft.auditorEnabled, unavailable: false };
 			} else {
@@ -387,6 +390,13 @@ function registerProposeTool(core: DraftingToolsCore): void {
 				// next proposal (memory and the durable session entry).
 				if (confirmation.auditorEnabled !== draft.auditorEnabled) setActiveDraft(core, { ...draft, auditorEnabled: confirmation.auditorEnabled });
 				return reply(`${summary}\n\nGoal draft refinement requested. The goal was not changed; ask what the user wants revised before proposing again.`);
+			}
+			if (confirmation.goalsInProject !== undefined && confirmation.goalsInProject !== (loadGoalSettings(ctx.cwd).goalsInProject === true)) {
+				try {
+					setProjectGoalStorage(core, ctx, confirmation.goalsInProject);
+				} catch (error) {
+					return reply(`${summary}\n\nCould not change where goals are saved: ${error instanceof Error ? error.message : String(error)}. The goal was NOT created.`);
+				}
 			}
 			const proposal: ConfirmedProposal = {
 				draft,
