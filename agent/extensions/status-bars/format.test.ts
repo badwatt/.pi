@@ -100,6 +100,13 @@ test("the rule takes Pi's separator colour, which follows the thinking level", (
     },
   } as unknown as Theme;
   assert.equal(renderRule(borderTheme, 3, "high"), "[border:high:───]");
+  const throwingTheme = {
+    fg: (color: string, text: string) => `[${color}:${text}]`,
+    getThinkingBorderColor: () => {
+      throw new Error("broken theme");
+    },
+  } as unknown as Theme;
+  assert.equal(renderRule(throwingTheme, 3, "high"), "[accent:───]");
   assert.deepEqual(seen, ["high"]);
   // A theme without that hook still draws a full-width rule instead of nothing.
   assert.equal(renderRule(theme, 3, "high"), "[accent:───]");

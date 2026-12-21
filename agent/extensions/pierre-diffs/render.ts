@@ -94,9 +94,10 @@ const fgTokenFor = (kind: RowKind): string =>
   kind === "addition" ? "toolDiffAdded" : kind === "deletion" ? "toolDiffRemoved" : "toolDiffContext";
 
 const markerFor = (kind: RowKind, indicators: DiffConfig["indicators"]): string => {
-  if (indicators === "bars") return kind === "addition" ? BAR : kind === "deletion" ? BAR : " ";
-  if (indicators === "classic") return kind === "addition" ? "+" : kind === "deletion" ? "-" : " ";
-  return "";
+  // The caller omits the marker entirely for "none" (no extra column).
+  if (kind === "context") return " ";
+  if (indicators === "bars") return BAR;
+  return kind === "addition" ? "+" : "-";
 };
 
 /**

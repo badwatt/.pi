@@ -18,7 +18,7 @@ const log = {
   error: (...args: unknown[]) => console.error("[extension-settings]", ...args),
 };
 
-const settingsPath = getAgentDir() + "/settings.json";
+const settingsPath = (): string => `${getAgentDir()}/settings.json`;
 
 export interface ExtSettings {
   [key: string]: unknown;
@@ -26,7 +26,7 @@ export interface ExtSettings {
 
 function readSettings(): Record<string, unknown> {
   try {
-    return JSON.parse(readFileSync(settingsPath, "utf-8"));
+    return JSON.parse(readFileSync(settingsPath(), "utf-8"));
   } catch (err) {
     log.warn("Failed to read settings.json, using empty defaults:", err);
     return {};
@@ -35,7 +35,7 @@ function readSettings(): Record<string, unknown> {
 
 function writeSettings(settings: Record<string, unknown>): void {
   try {
-    writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+    writeFileSync(settingsPath(), JSON.stringify(settings, null, 2) + "\n");
   } catch (err) {
     log.error("Failed to write settings.json:", err);
   }

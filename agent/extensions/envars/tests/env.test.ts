@@ -72,3 +72,35 @@ test("applySettingsEnv ignores missing or non-object env", () => {
   applySettingsEnv(["FOO=1"], target);
   assert.deepEqual(target, {});
 });
+
+test("readSettingsEnv warns on invalid JSON and returns undefined", () => {
+  const dir = mkdtempSync(join(tmpdir(), "envars-"));
+  const path = join(dir, "settings.json");
+  writeFileSync(path, "{not json");
+  const origWarn = console.warn;
+  const warnings: unknown[] = [];
+  console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+  try {
+    assert.equal(readSettingsEnv(path), undefined);
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0]), /failed to read/);
+});
+
+test("the extension entry applies env from the agent settings file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "envars-entry-"));
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ env: { ENVARS_TEST_ENTRY: "yes" } }));
+  const previous = process.env.ENVARS_TEST_AGENT_DIR;
+  process.env.ENVARS_TEST_AGENT_DIR = dir;
+  try {
+    const mod = await import("../index.ts");
+    mod.default({} as never);
+    assert.equal(process.env.ENVARS_TEST_ENTRY, "yes");
+  } finally {
+    delete process.env.ENVARS_TEST_ENTRY;
+    if (previous === undefined) delete process.env.ENVARS_TEST_AGENT_DIR;
+    else process.env.ENVARS_TEST_AGENT_DIR = previous;
+  }
+});

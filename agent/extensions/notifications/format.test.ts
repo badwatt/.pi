@@ -45,6 +45,20 @@ test("extractLastAssistantText handles array content", () => {
   ];
   assert.equal(extractLastAssistantText(messages), "line 1\nline 2");
   assert.equal(extractLastAssistantText([{ role: "assistant", content: [{ type: "text", text: 42 }] }]), null);
+  assert.equal(extractLastAssistantText([{ role: "assistant", content: "" }]), null);
+  assert.equal(extractLastAssistantText([{ role: "assistant", content: undefined }]), null);
+  assert.equal(extractLastAssistantText([{ role: "assistant", content: { type: "text", text: "x" } }]), null);
+});
+
+test("extractLastAssistantText ignores malformed array parts and empty entries", () => {
+  assert.equal(
+    extractLastAssistantText([
+      null as never,
+      { role: "assistant", content: [null, "plain", 3, { type: "text", text: "kept" }] },
+    ]),
+    "kept",
+  );
+  assert.equal(extractLastAssistantText([{ role: "assistant", content: [null, { type: "tool_use" }] }]), null);
 });
 
 test("extractLastAssistantText picks the last assistant message", () => {

@@ -214,7 +214,7 @@ export async function fetchModelIds(signal?: AbortSignal, timeoutMs = FETCH_TIME
   if (!res.ok) {
     if (res.status === 0) {
       throw new Error(
-        `Ollama Cloud model list fetch failed: transport error (${res.error ?? "unknown"}). Try again shortly.`,
+        `Ollama Cloud model list fetch failed: transport error (${res.error || "unknown"}). Try again shortly.`,
       );
     }
     throw new Error(`Failed to fetch model list: ${res.status}${res.error ? ` - ${res.error}` : ""}`);
@@ -260,7 +260,7 @@ export async function fetchModelDetails(
   if (!res.ok) {
     if (res.status === 0) {
       throw new Error(
-        `Ollama Cloud /api/show for ${id} failed: transport error (${res.error ?? "unknown"}). Try again shortly.`,
+        `Ollama Cloud /api/show for ${id} failed: transport error (${res.error || "unknown"}). Try again shortly.`,
       );
     }
     throw new Error(`Failed to fetch /api/show for ${id}: ${res.status}${res.error ? ` - ${res.error}` : ""}`);

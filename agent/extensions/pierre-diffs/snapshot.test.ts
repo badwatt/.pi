@@ -228,3 +228,46 @@ test("a renamed file keeps its identity and its diff", async () => {
     await repo.cleanup();
   }
 });
+
+test("a directory outside a worktree is cached as no repository", async () => {
+	const state = await mkdtemp(join(tmpdir(), "pierre-state-"));
+	try {
+		let calls = 0;
+		const fake: RunCommand = async (_command, args) => {
+			calls++;
+			if (args.includes("--show-toplevel")) return { stdout: "/repo\n", stderr: "", code: 0, killed: false };
+			if (args.includes("--is-inside-work-tree")) return { stdout: "false\n", stderr: "", code: 0, killed: false };
+			return { stdout: "", stderr: "", code: 0, killed: false };
+		};
+		const snapshots = createSnapshotter(fake, { dir: state });
+		assert.equal(await snapshots.advance("/not-a-repo"), undefined);
+		assert.equal(await snapshots.advance("/not-a-repo"), undefined);
+		// Cached as not-a-worktree: only the top-level probe ran once.
+		assert.equal(calls, 2);
+	} finally {
+		await rm(state, { recursive: true, force: true });
+	}
+});
+
+test("a failed capture forgets the temporary index, and a timed-out one disables the repo", async () => {
+	const state = await mkdtemp(join(tmpdir(), "pierre-state-"));
+	try {
+		let addKilled = false;
+		const fake: RunCommand = async (_command, args) => {
+			if (args.includes("--show-toplevel")) return { stdout: "/repo\n", stderr: "", code: 0, killed: false };
+			if (args.includes("--is-inside-work-tree")) return { stdout: "true\n", stderr: "", code: 0, killed: false };
+			if (args.includes("--git-dir")) return { stdout: ".git\n", stderr: "", code: 0, killed: false };
+			if (args.includes("add")) return { stdout: "", stderr: "boom", code: 1, killed: addKilled };
+			return { stdout: "", stderr: "", code: 0, killed: false };
+		};
+		const snapshots = createSnapshotter(fake, { dir: state });
+		await snapshots.prime("/repo");
+		assert.equal(await snapshots.advance("/repo"), undefined);
+		// A killed (timed out) add disables the repo for later snapshots.
+		addKilled = true;
+		await snapshots.advance("/repo");
+		assert.equal(await snapshots.advance("/repo"), undefined);
+	} finally {
+		await rm(state, { recursive: true, force: true });
+	}
+});

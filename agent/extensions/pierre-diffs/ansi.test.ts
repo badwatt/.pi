@@ -43,3 +43,15 @@ test("overlay handles OSC sequences and wide characters", () => {
   const result = overlayBackground(linked, "ab", [[0, 2]], BG, "");
   assert.equal(result, `\u001b]8;;https://x\u0007${BG}ab\u001b]8;;\u0007`);
 });
+
+test("overlayBackground tolerates unterminated CSI, OSC and other escapes", () => {
+	// Unterminated CSI: the escape runs to the end of the string.
+	const csi = "a\u001b[31";
+	assert.equal(typeof overlayBackground(csi, csi, [[0, 1]], BG, "\u001b[49m"), "string");
+	// Unterminated OSC: likewise.
+	const osc = "a\u001b]0;title";
+	assert.equal(typeof overlayBackground(osc, osc, [[0, 1]], BG, "\u001b[49m"), "string");
+	// A two-character escape that is neither CSI nor OSC.
+	const other = "a\u001bXbcd";
+	assert.equal(typeof overlayBackground(other, other, [[0, 2]], BG, "\u001b[49m"), "string");
+});

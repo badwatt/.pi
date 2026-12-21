@@ -78,3 +78,12 @@ test("ranges are ordered and non-overlapping", () => {
     assert.ok(before[index][0] >= before[index - 1][1]);
   }
 });
+
+test("changedRanges falls back to the whole text above the token limit", () => {
+	const before = "a ".repeat(700);
+	const after = "b ".repeat(700);
+	const { before: left, after: right } = changedRanges("word-alt", before, after);
+	assert.deepEqual(left, [[0, before.length]]);
+	assert.deepEqual(right, [[0, after.length]]);
+	assert.deepEqual(changedRanges("none", "x", "y"), { before: [], after: [] });
+});

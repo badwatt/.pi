@@ -61,3 +61,42 @@ the toggle refuses to run while one is set.
 
 Goals can be removed with `/goal-clear` (archives the current goal) or **`/goal-delete`**
 (deletes the goal file permanently after confirmation; active and archived copies go).
+
+## Tests
+
+```sh
+cd agent/extensions/goal
+node --test tests/*.test.ts
+```
+
+The suite runs under plain `node --test` (no Pi packages are required). It exercises the
+pure and storage/service modules directly: command table and controls, i18n, settings
+(schema/files/resolve/mutate), startup and user modules, record/policy/task modules,
+prompts and message parsing, scheduler rules and state, accounting, watch/interruption,
+ledger (validate/index/queries/reconstruct/checkpoint/store), activity derivation, goal
+files/paths/locks/snapshots/migration, root resolution, storage toggle, pooling, reconcile,
+compaction delta, detail pages, verify command, drafting, lifecycle, progress, cache stats,
+prompt cache, auditor selector/prompt, widgets models/viewport/scroll/height, and the
+questionnaire adapter.
+
+Coverage is measured with:
+
+```sh
+node --test --experimental-test-coverage --test-coverage-exclude='**/*.test.ts' tests/*.test.ts
+```
+
+Every module loaded by the suite is at 100 % line coverage except the defensive catch at
+`extensions/storage/goal-files.ts:194-195` (`mergeGoalPromptFromDisk` swallows any error from
+`resolveGoalPath`/`parseGoalFile`, which the safe-path check already prevents).
+
+Modules that import `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`,
+`@earendil-works/pi-ai` or `typebox` at runtime are not imported by this suite, because the
+test command has no loader for Pi packages. They are the extension entry (`goal.ts`), shell,
+commands/events/format/render, auditor and oracle engines, tool definitions, session/runtime
+wiring, status/menus/dialogs, widgets renderers and the draft prompts. Testing them would
+require a stub loader (like `questionnaire/usage`) and is a follow-up.
+
+Still untested although importable without Pi packages: `goal-context-parts.ts`,
+`goal-live-persist.ts`, `goal-live-retention.ts`, `goal-recovery.ts`, `goal-runtime.ts`,
+`goal-service.ts` and `goal-view.ts`. They are orchestration layers whose side effects are
+exercised through the extension itself; unit coverage for them is a follow-up.

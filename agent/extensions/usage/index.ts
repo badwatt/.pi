@@ -133,7 +133,7 @@ interface CredentialResolution {
   error?: string;
 }
 
-class UsageSelectorComponent extends Container implements Focusable {
+export class UsageSelectorComponent extends Container implements Focusable {
   private readonly searchInput: Input;
   private readonly listContainer: Container;
   private readonly hintText: Text;

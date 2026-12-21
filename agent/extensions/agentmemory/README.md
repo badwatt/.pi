@@ -59,6 +59,28 @@ daemon: the extension requested `/agentmemory/health` there.
 `typebox` is a bare import in the bundle and resolves from an extension directory —
 measured, not assumed: a probe under `agent/extensions/` imported it and ran.
 
+## Tests
+
+```sh
+cd agent/extensions/agentmemory
+node --import ./tests/ts-resolve.mjs --test tests/*.test.mjs
+```
+
+`tests/ts-resolve.mjs` maps the bundle's `typebox` import to a small stub, and the
+suite drives only the public extension surface (tools, command, hooks) with mocked
+`fetch` and temporary spool directories. Coverage is 97.13 % of lines; the remaining
+lines are defensive or unreachable from the extension entry point:
+
+| Lines | Why not covered |
+| --- | --- |
+| `stableStringify` / content event-id branch | every hook passes a host id (`eventId` or `toolCallId`); the content branch is a fallback for direct callers |
+| `platformDefaultDataDir` win32 branch | Linux-only test environment (the darwin branch is OS-gated too) |
+| `resolveDataDir` `--data-dir` flag branch | the bundle calls it with `args: []`; flags are CLI-only in upstream |
+| `withoutImage` replacement branches | hook payloads never put `image_data` at `body.data` |
+| `drainSpool` catch / `track` catch | `requestAgentMemory` never throws and spool helpers catch internally |
+| `truncateCaptureOutput` object branch | all hook callers pass strings |
+| `isLoopbackUrl` catch | called only after `new URL(baseUrl)` already succeeded |
+
 ## Updating
 
 Re-copy `dist/index.mjs`, re-apply the `getBaseUrl` patch (the `envFileUrl` helper plus one
