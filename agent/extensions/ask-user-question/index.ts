@@ -1,12 +1,11 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DynamicBorder } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { captureQuestionnaireAnswers } from "./lib/auto-permission-answers.ts";
 import { publishQuestionnaireAnswerHandle } from "./lib/desktop-feed-answers.ts";
-import { createNativeFullscreenInteraction } from "./lib/native-fullscreen-interaction.ts";
-import { CUSTOM_ROW_LABEL, type QuestionData, type QuestionParams, QuestionParamsSchema } from "./lib/questionnaire/schema.ts";
+import { askThroughDialogs } from "./lib/questionnaire/dialogs.ts";
+import { createQuestionnaireComponent } from "./lib/questionnaire/present.ts";
+import { type QuestionParams, QuestionParamsSchema } from "./lib/questionnaire/schema.ts";
 import {
-	QuestionnaireView,
 	type AnswerRow,
 	type QuestionnaireResult,
 } from "./lib/questionnaire/questionnaire-view.ts";
@@ -60,146 +59,6 @@ function cancelledResult(): QuestionnaireToolResult {
 		content: [{ type: "text", text: "User cancelled the questionnaire" }],
 		details: { cancelled: true },
 	};
-}
-
-/** Label for the trailing "finish this question" entry in a multiSelect round. */
-const MULTI_SELECT_DONE_LABEL = "Done";
-
-/** Placeholder of the RPC-dialog free-text input behind the CUSTOM_ROW_LABEL entry. */
-const CUSTOM_INPUT_PLACEHOLDER = "Type your answer";
-
-/** One toggle round's select prompt: `[x] label` / `[ ] label` plus Done and the free-text row. */
-function multiSelectRoundOptions(question: QuestionData, toggled: readonly boolean[]): string[] {
-	return [
-		...question.options.map((choiceOption, index) => `${toggled[index] ? "[x]" : "[ ]"} ${choiceOption.label}`),
-		MULTI_SELECT_DONE_LABEL,
-		CUSTOM_ROW_LABEL,
-	];
-}
-
-/**
- * RPC-dialog equivalent of the TUI's always-available free-text row. A
- * cancelled or whitespace-only input cancels (the TUI discards it), so no
- * partial answer commits. A multiSelect custom answer keeps its toggles, as
- * in the TUI. Validation reserves CUSTOM_ROW_LABEL, so no option collides.
- */
-async function askCustomAnswer(
-	ctx: Pick<ExtensionContext, "ui">,
-	question: QuestionData,
-	selected: readonly string[] = [],
-): Promise<AnswerRow | undefined> {
-	const text = await ctx.ui.input(`${question.header}: ${question.question}`, CUSTOM_INPUT_PLACEHOLDER);
-	if (text === undefined || text.trim().length === 0) return undefined;
-	return {
-		questionIndex: -1, // overwritten by the caller with the question's position
-		question: question.question,
-		kind: "custom",
-		answer: text,
-		...(question.multiSelect && selected.length > 0 ? { selected: [...selected] } : {}),
-	};
-}
-
-/**
- * Floor for the toggle-round safety cap so a misbehaving or chatty host
- * cannot spin this loop forever, and every question -- however few options
- * it has -- still gets room to toggle, untoggle, and retoggle before Done.
- */
-const MULTI_SELECT_ROUND_CAP_FLOOR = 32;
-
-/**
- * Hard bound on toggle rounds for one question: every option must be
- * toggleable at least once, plus one round for the explicit Done and one
- * spare round for a single correction (an un-toggle), so the cap scales
- * with the option count (`options.length + 2`), floored at
- * `MULTI_SELECT_ROUND_CAP_FLOOR` for small questions.
- */
-function multiSelectRoundCap(optionsLength: number): number {
-	return Math.max(MULTI_SELECT_ROUND_CAP_FLOOR, optionsLength + 2);
-}
-
-/** Committed multiSelect answer from the current toggle state (explicit Done, or every option toggled on). */
-function finishMultiSelect(question: QuestionData, toggled: readonly boolean[]): AnswerRow {
-	return {
-		questionIndex: -1, // overwritten by the caller with the question's position
-		question: question.question,
-		kind: "multi",
-		answer: null,
-		selected: question.options.filter((_choiceOption, index) => toggled[index]).map((choiceOption) => choiceOption.label),
-	};
-}
-
-/**
- * Resolves one multiSelect question by looping `ctx.ui.select` over toggle
- * rounds, bounded by `multiSelectRoundCap`. Returns `undefined` on
- * cancellation, when the cap is hit without an explicit Done, and when the
- * host returns an answer that matches none of the current round's options:
- * a partial toggle state must never commit silently in either case.
- */
-export async function askMultiSelect(
-	ctx: Pick<ExtensionContext, "ui">,
-	question: QuestionData,
-): Promise<AnswerRow | undefined> {
-	const toggled = question.options.map(() => false);
-	const roundCap = multiSelectRoundCap(question.options.length);
-	for (let round = 0; round < roundCap; round++) {
-		const roundOptions = multiSelectRoundOptions(question, toggled);
-		const picked = await ctx.ui.select(`${question.header}: ${question.question}`, roundOptions);
-		if (picked === undefined) return undefined;
-		const pickedIndex = roundOptions.indexOf(picked);
-		if (pickedIndex === question.options.length) return finishMultiSelect(question, toggled); // explicit Done
-		if (pickedIndex === question.options.length + 1) {
-			return askCustomAnswer(ctx, question, question.options.filter((_choiceOption, index) => toggled[index]).map((choiceOption) => choiceOption.label));
-		}
-		if (pickedIndex === -1) return undefined; // unrecognised answer: never commit a partial state
-		toggled[pickedIndex] = !toggled[pickedIndex];
-		if (toggled.every(Boolean)) return finishMultiSelect(question, toggled);
-	}
-	// The safety cap was spent without an explicit Done: refuse to commit a
-	// partial selection silently and cancel instead.
-	return undefined;
-}
-
-/** Resolves one single-select question through `ctx.ui.select`. Returns `undefined` on cancellation. */
-async function askSingleSelect(
-	ctx: Pick<ExtensionContext, "ui">,
-	question: QuestionData,
-): Promise<AnswerRow | undefined> {
-	const labels = question.options.map((choiceOption) => choiceOption.label);
-	const picked = await ctx.ui.select(`${question.header}: ${question.question}`, [...labels, CUSTOM_ROW_LABEL]);
-	if (picked === undefined) return undefined;
-	if (picked === CUSTOM_ROW_LABEL) return askCustomAnswer(ctx, question);
-	const chosen = question.options.find((choiceOption) => choiceOption.label === picked);
-	return {
-		questionIndex: -1, // overwritten by the caller with the question's position
-		question: question.question,
-		kind: "option",
-		answer: picked,
-		...(chosen?.preview !== undefined ? { preview: chosen.preview } : {}),
-	};
-}
-
-/**
- * Interactive-RPC-host fallback for the TUI questionnaire: one
- * `ctx.ui.select` dialog per question (looped for multiSelect), keeping the
- * exact TUI result shapes. A cancel on any question cancels the whole
- * questionnaire, matching the TUI Escape key. Every question also offers
- * the TUI's always-available free-text row (CUSTOM_ROW_LABEL) through
- * `ctx.ui.input`.
- */
-async function askThroughDialogs(
-	ctx: Pick<ExtensionContext, "ui">,
-	params: QuestionParams,
-): Promise<QuestionnaireToolResult> {
-	const answers: AnswerRow[] = [];
-	for (let questionIndex = 0; questionIndex < params.questions.length; questionIndex++) {
-		const question = params.questions[questionIndex]!;
-		const answer = question.multiSelect
-			? await askMultiSelect(ctx, question)
-			: await askSingleSelect(ctx, question);
-		if (answer === undefined) return cancelledResult();
-		answers.push({ ...answer, questionIndex });
-	}
-	return { content: [{ type: "text", text: answersText(answers) }], details: { answers } };
 }
 
 /**
@@ -306,8 +165,12 @@ export default function askUserQuestion(pi: ExtensionAPI): void {
 				try {
 					pi.events.emit(ASK_USER_QUESTION_BLOCKED_EVENT, { active: true });
 					const result = await askThroughDialogs(ctx, params);
-					if (!result.details.cancelled) captureAnswers(result.details.answers);
-					return result;
+					if (result.cancelled) return cancelledResult();
+					captureAnswers(result.answers);
+					return {
+						content: [{ type: "text", text: answersText(result.answers) }],
+						details: { answers: result.answers },
+					};
 				}
 				finally {
 					pi.events.emit(ASK_USER_QUESTION_BLOCKED_EVENT, { active: false });
@@ -320,25 +183,17 @@ export default function askUserQuestion(pi: ExtensionAPI): void {
 				selection = await ctx.ui.custom<QuestionnaireResult>((tui, theme, keybindings, done) => {
 					let completed = false;
 					const complete = (result: QuestionnaireResult) => { if (!completed) { completed = true; done(result); } };
-					const view = new QuestionnaireView({
+					// Native dock swap, never an overlay: the transcript stays scrollable
+					// while the questionnaire owns focus. No `overlay` option is passed.
+					const { container } = createQuestionnaireComponent({
 						questions: params.questions,
 						theme,
 						keybindings,
+						tui,
 						onComplete: complete,
-						rows: () => tui?.terminal?.rows ?? 24,
-					});
-					// Native dock swap, never an overlay: the transcript stays scrollable
-					// while the questionnaire owns focus. No `overlay` option is passed.
-					const container = createNativeFullscreenInteraction({
-						keyboardTarget: view,
-						requestRender: () => tui.requestRender(),
-						mouseObserver: view.createMouseObserver(() => tui.requestRender()),
 					});
 					// Gentle Shell Desktop answers a session outside Herdr app through the view's own completion.
 					publishQuestionnaireAnswerHandle(_toolCallId, params.questions, complete, () => completed);
-					container.addChild(new DynamicBorder((text: string) => theme.fg("accent", text)));
-					container.addChild(view);
-					container.addChild(new DynamicBorder((text: string) => theme.fg("accent", text)));
 					return container;
 				}, { blocked: { kind: "question", message: "Questionnaire awaiting input" } });
 			}

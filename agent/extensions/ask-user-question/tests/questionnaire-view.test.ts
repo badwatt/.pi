@@ -104,6 +104,36 @@ const recording = () => {
   };
 };
 
+test("a recommended option starts focused and carries a star", () => {
+  let completed: { answers: Array<{ answer: string | null; kind: string }> } | undefined;
+  const view = new QuestionnaireView({
+    questions: [
+      {
+        question: "Confirm?",
+        header: "confirm",
+        recommended: 1,
+        options: [
+          { label: "First", description: "" },
+          { label: "Second", description: "" },
+        ],
+      },
+    ] as never,
+    theme: theme as never,
+    keybindings: bindings(USER_MAP) as never,
+    rows: 30,
+    onComplete: (result) => { completed = result; },
+  });
+  const rendered = view.render(80).join("\n");
+  // The focused row is the recommended one, marked with a star; empty descriptions
+  // draw no extra line.
+  const focused = rendered.split("\n").find((line) => line.startsWith("▌"));
+  assert.ok(focused?.includes("Second"), `expected Second focused, got ${JSON.stringify(focused)}`);
+  assert.ok(focused?.includes("★"));
+  assert.equal(rendered.split("\n").filter((line) => line.startsWith("│   ")).length, 0);
+  view.handleInput("\r");
+  assert.equal(completed?.answers[0]?.answer, "Second");
+});
+
 test("the list uses colour by role, not one hue", () => {
   const { used, theme: rec } = recording();
   const questions = [

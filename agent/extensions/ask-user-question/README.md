@@ -28,6 +28,7 @@ is now the directory's `index.ts`.
 | `index.ts` | `extensions/ask-user-question.ts` |
 | `lib/questionnaire/schema.ts` | rewritten without typebox |
 | `lib/questionnaire/validate.ts`, `lib/questionnaire/questionnaire-view.ts` | copied |
+| `lib/questionnaire/dialogs.ts`, `lib/questionnaire/present.ts` | split out of `index.ts` so `goal` can reuse the fallback dialogs and the dock-swapped component |
 | `lib/{auto-permission-answers,desktop-feed-answers,native-fullscreen-interaction,native-pointer-region,rpc-host,shell-hover}.ts` | copied |
 
 ## Tool
@@ -83,6 +84,14 @@ description under the focused option drops its dim, because a grey line under a 
 label was the least readable thing on screen and it is the explanation of the choice being
 considered. Multi-select rows use `●`/`○` instead of `[x]`/`[ ]`.
 
-Verified loaded in a real pty: the extension installs and `ask_user_question` appears in
-the session's tool list. No tests are shipped with the copy — gentle-pi's own tests
-import its private `lib/` paths and its runner.
+## Shared with `goal`
+
+The `goal` extension (vendored pi-goal-x) renders its drafting questions and proposal
+confirmations with this view instead of its own dialog: `present.ts` exports
+`createQuestionnaireComponent` (the view inside accent borders with the native dock swap) and
+`dialogs.ts` exports `askThroughDialogs` (the per-question fallback). The view also accepts an
+internal `recommended?: number` on a question — not part of the tool schema — that
+pre-focuses that option and marks it `★`; an option with an empty `description` draws no
+description line, so plain-label callers do not pay for a blank row per option.
+
+Tests live in `tests/`; run them with `node --import ./tests/ts-resolve.mjs --test tests/*.test.ts`.

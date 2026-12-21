@@ -192,8 +192,8 @@ export class QuestionnaireView extends Container implements Focusable {
 		this.onComplete = options.onComplete;
 		const rowsOption = options.rows;
 		this.rows = typeof rowsOption === "function" ? rowsOption : typeof rowsOption === "number" ? () => rowsOption : () => 24;
-		this.states = options.questions.map(() => ({
-			cursor: 0,
+		this.states = options.questions.map((question) => ({
+			cursor: Math.max(0, Math.min(question.options.length, question.recommended ?? 0)),
 			toggled: new Set<number>(),
 			answer: undefined,
 			customDraft: "",
@@ -552,7 +552,7 @@ export class QuestionnaireView extends Container implements Focusable {
 			for (const [optionIndex, option] of question.options.entries()) {
 				const marker = question.multiSelect ? "● " : "";
 				baseBodyRows += this.wrap(`▌ ${marker}${option.label}`, width).length;
-				baseBodyRows += this.wrap(`│   ${option.description}`, width).length;
+				if (option.description.length > 0) baseBodyRows += this.wrap(`│   ${option.description}`, width).length;
 			}
 			const availableRows = Math.max(4, terminalRows - chromeRows - baseBodyRows);
 			maxInlinePreviewRows = Math.min(maxInlinePreviewRows, availableRows);
@@ -575,11 +575,14 @@ export class QuestionnaireView extends Container implements Focusable {
 					? this.theme.fg("warning", this.theme.bold(option.label))
 					: this.theme.fg("muted", option.label);
 			const label = paintHoverable(this.theme, plain, hovered);
-			push(`${this.gutter(selected)}${marker}${label}`, owner, true);
-			push(
-				`${this.gutter(false)}  ${selected ? this.theme.fg("text", option.description) : this.weak(option.description)}`,
-				owner,
-			);
+			const recommended = question.recommended === optionIndex ? ` ${this.ok("★")}` : "";
+			push(`${this.gutter(selected)}${marker}${label}${recommended}`, owner, true);
+			if (option.description.length > 0) {
+				push(
+					`${this.gutter(false)}  ${selected ? this.theme.fg("text", option.description) : this.weak(option.description)}`,
+					owner,
+				);
+			}
 			if (inlinePreview && state.cursor === optionIndex && option.preview !== undefined) {
 				const wrapped = this.wrap(this.theme.fg("muted", option.preview), Math.max(1, width - 4));
 				if (wrapped.length > maxInlinePreviewRows) {

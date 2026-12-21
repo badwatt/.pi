@@ -48,6 +48,11 @@ export interface QuestionData {
   options: OptionData[];
   /** Allow selecting more than one option for this question. */
   multiSelect?: boolean;
+  /**
+   * Index of the recommended option, for callers embedding the view directly
+   * (such as pi-goal-x). Not part of the tool schema: the model cannot set it.
+   */
+  recommended?: number;
 }
 
 /** Validated tool parameters for the questionnaire. */
