@@ -169,6 +169,160 @@ test("edit and write tool renderers cover call, error, plain, disabled and cache
 	}
 });
 
+test("edit and write renderCall shows pending previews while streaming", async () => {
+	const harness = makePi();
+	register(harness.pi as never);
+	const edit = harness.tools.get("edit");
+	const write = harness.tools.get("write");
+	const dir = mkdtempSync(join(tmpdir(), "pierre-call-"));
+	try {
+		writeFileSync(join(dir, "code.ts"), "const value = 1;\nconst keep = 2;\n");
+		const keyHint = (key: string, hint: string) => `${key}:${hint}`;
+		const streaming = (overrides: Record<string, any> = {}) => ({
+			cwd: dir,
+			isPartial: true,
+			toolCallId: "pending-1",
+			expanded: false,
+			keyHint,
+			...overrides,
+		});
+
+		// Edit preview while args stream, cached across frames and invalidated by width.
+		const editArgs = { path: "code.ts", edits: [{ oldText: "const value = 1;", newText: "const value = 42;" }] };
+		const editComponent = edit.renderCall(editArgs, theme, streaming());
+		const editLines = editComponent.render(80);
+		assert.match(editLines.join("\n"), /pending edit/);
+		assert.match(editLines.join("\n"), /const value = 1;/);
+		assert.match(editLines.join("\n"), /const value = 42;/);
+		assert.deepEqual(editComponent.render(80), editLines);
+		assert.ok(editComponent.render(100).length > 0);
+		const expandedEdit = edit.renderCall(editArgs, theme, streaming({ toolCallId: "pending-expanded", expanded: true }));
+		assert.match(expandedEdit.render(80).join("\n"), /pending edit/);
+
+		// Unmatched edit and partial write without content stay headers.
+		const unmatched = edit.renderCall({ path: "code.ts", edits: [{ oldText: "nope", newText: "x" }] }, theme, streaming({ toolCallId: "pending-none" }));
+		assert.match(unmatched.render(80)[0]!, /edit/);
+		assert.doesNotMatch(unmatched.render(80).join("\n"), /pending/);
+		const partialWrite = write.renderCall({ path: "brand.ts" }, theme, streaming({ toolCallId: "pending-partial" }));
+		assert.match(partialWrite.render(80)[0]!, /0 lines/);
+		assert.doesNotMatch(partialWrite.render(80).join("\n"), /pending/);
+
+		// Write overwrite and create previews.
+		const overwrite = write.renderCall({ path: "code.ts", content: "const value = 9;\nconst keep = 2;\n" }, theme, streaming({ toolCallId: "pending-overwrite" }));
+		const overwriteLines = overwrite.render(200).join("\n");
+		assert.match(overwriteLines, /pending overwrite/);
+		assert.match(overwriteLines, /const value = 1;/);
+		assert.match(overwriteLines, /const value = 9;/);
+		const create = write.renderCall({ path: "brand.ts", content: "alpha\nbeta\n" }, theme, streaming({ toolCallId: "pending-create" }));
+		const createLines = create.render(200).join("\n");
+		assert.match(createLines, /pending create/);
+		assert.match(createLines, /alpha/);
+		const expandedWrite = write.renderCall({ path: "brand.ts", content: "alpha\nbeta\n" }, theme, streaming({ toolCallId: "pending-write-expanded", expanded: true }));
+		assert.match(expandedWrite.render(200).join("\n"), /pending create/);
+
+		// Once streaming ends (or without a workspace) only the header is rendered.
+		const settled = write.renderCall({ path: "brand.ts", content: "alpha\n" }, theme, streaming({ isPartial: false }));
+		assert.doesNotMatch(settled.render(80).join("\n"), /pending/);
+		const noWorkspace = write.renderCall({ path: "brand.ts", content: "alpha\n" }, theme, { isPartial: true, toolCallId: "pending-nowhere" });
+		assert.doesNotMatch(noWorkspace.render(80).join("\n"), /pending/);
+		const noPath = write.renderCall({}, theme, streaming({ toolCallId: "pending-nopath" }));
+		assert.match(noPath.render(80)[0]!, /write/);
+
+		// Disabled renderer keeps the plain header.
+		setExtSetting("pierre-diffs", { enabled: false });
+		harness.handlers.get("session_start")!({});
+		const disabled = write.renderCall({ path: "brand.ts", content: "alpha\n" }, theme, streaming({ toolCallId: "pending-disabled" }));
+		assert.doesNotMatch(disabled.render(80).join("\n"), /pending/);
+		setExtSetting("pierre-diffs", {});
+		harness.handlers.get("session_start")!({});
+	} finally {
+		// Keep the temp directory cleanup best-effort.
+		const { rmSync } = await import("node:fs");
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("live worktree widget updates while a mutating tool runs", async () => {
+	const harness = makePi();
+	register(harness.pi as never);
+	const call = harness.handlers.get("tool_call")!;
+	const result = harness.handlers.get("tool_result")!;
+	const end = harness.handlers.get("tool_execution_end")!;
+	const shutdown = harness.handlers.get("session_shutdown")!;
+	const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+	const widgets = new Map<string, any>();
+	const cleared: string[] = [];
+	let renders = 0;
+	const tui = { requestRender: () => { renders += 1; } };
+	const ui = {
+		setWidget: (id: string, content: any) => {
+			if (content === undefined) {
+				cleared.push(id);
+				widgets.delete(id);
+			} else widgets.set(id, content);
+		},
+	};
+	const ctx = { cwd: "/repo", signal: new AbortController().signal, ui };
+
+	// Inline edit/write never start a live worktree widget.
+	await call({ toolName: "edit", toolCallId: "inline-1" }, ctx);
+	assert.equal(widgets.size, 0);
+
+	await call({ toolName: "bash", toolCallId: "live-1" }, ctx);
+	const factory = widgets.get("pierre-diffs-live:live-1");
+	assert.equal(typeof factory, "function");
+	const component = factory(tui, theme);
+	assert.deepEqual(component.render(80), []);
+	component.invalidate();
+
+	harness.patches.push(PATCH);
+	await sleep(320);
+	assert.ok(renders >= 1);
+	const lines = component.render(80).join("\n");
+	assert.match(lines, /live diff/);
+	assert.match(lines, /1 file/);
+	assert.match(lines, /\+2 -1/);
+	assert.match(lines, />new</);
+	assert.deepEqual(component.render(80), component.render(80));
+
+	// A later poll sees a new patch and repaints the same widget.
+	const secondPatch = `diff --git a/bin.ts b/bin.ts\n--- a/bin.ts\n+++ b/bin.ts\n@@ -1 +1 @@\n-a\n+b\n`;
+	harness.patches.push(secondPatch);
+	await sleep(320);
+	assert.ok(renders >= 2);
+	assert.match(component.render(80).join("\n"), />b</);
+
+	// tool_result clears the widget before appending the final entry.
+	harness.patches.push(PATCH);
+	await result({ toolName: "bash", toolCallId: "live-1" }, ctx);
+	assert.ok(cleared.includes("pierre-diffs-live:live-1"));
+	assert.equal(harness.appended.length, 1);
+
+	// Textless live patches and disabled rendering.
+	await call({ toolName: "bash", toolCallId: "live-2" }, ctx);
+	const component2 = widgets.get("pierre-diffs-live:live-2")(tui, theme);
+	harness.patches.push("diff --git a/bin b/bin\nBinary files differ\n");
+	await sleep(320);
+	assert.match(component2.render(80).join("\n"), /no text diff/);
+	setExtSetting("pierre-diffs", { enabled: false });
+	harness.handlers.get("session_start")!({});
+	assert.deepEqual(component2.render(80), []);
+	setExtSetting("pierre-diffs", {});
+	harness.handlers.get("session_start")!({});
+
+	// tool_execution_end clears a widget whose call never produced a result.
+	end({ toolName: "bash", toolCallId: "live-2" }, ctx);
+	assert.ok(cleared.includes("pierre-diffs-live:live-2"));
+	end({ toolCallId: "unknown" }, ctx);
+
+	// session_shutdown stops any remaining live widgets.
+	await call({ toolName: "bash", toolCallId: "live-3" }, ctx);
+	assert.ok(widgets.has("pierre-diffs-live:live-3"));
+	await shutdown({}, ctx);
+	assert.ok(cleared.includes("pierre-diffs-live:live-3"));
+});
+
 test("tool snapshots append entries for mutating tools and dispose cleanly", async () => {
 	const harness = makePi();
 	register(harness.pi as never);

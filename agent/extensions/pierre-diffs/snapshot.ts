@@ -51,6 +51,8 @@ export interface Snapshotter {
   prime(cwd: string, signal?: AbortSignal): Promise<void>;
   /** Patch from the previous snapshot to the current worktree, then rebaseline. */
   advance(cwd: string, signal?: AbortSignal): Promise<string | undefined>;
+  /** Patch from the baseline to the current worktree without rebaselining. */
+  peek(cwd: string, signal?: AbortSignal): Promise<string | undefined>;
   /** Forget the baselines, so the next call snapshots from scratch. */
   reset(): Promise<void>;
   /** Drop the temporary indexes. */
@@ -223,6 +225,18 @@ export const createSnapshotter = (run: RunCommand, options: { dir?: string } = {
         repo.tree = after;
         if (!before || !after || before === after) return undefined;
         return patchBetween(repo, before, after, signal);
+      });
+    },
+
+    async peek(cwd, signal) {
+      const repo = await repoOf(cwd, signal);
+      if (!repo) return undefined;
+      return serialised(repo, async () => {
+        const before = repo.tree;
+        if (!before) return undefined;
+        const current = await capture(repo, signal);
+        if (!current || current === before) return undefined;
+        return patchBetween(repo, before, current, signal);
       });
     },
 

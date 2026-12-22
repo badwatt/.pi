@@ -58,6 +58,7 @@ import {
   type OptionKey,
 } from "./options.ts";
 import { addedFilePatch, parsePatch, type ParsedPatch } from "./patch.ts";
+import { pendingPreview } from "./pending.ts";
 import { renderPatch, type DiffFile, type Palette, type Renderer } from "./render.ts";
 import { createSnapshotter } from "./snapshot.ts";
 
@@ -71,6 +72,8 @@ const WRITE_ROW_LIMIT = DIFF_LINES;
 const CACHE_LIMIT = 64;
 /** Custom entry type for a diff of files changed by a tool the extension does not own. */
 const DIFF_ENTRY = "pierre-diff";
+/** How often a running tool's worktree diff is refreshed in the live widget. */
+const LIVE_POLL_MS = 250;
 
 interface DiffEntryData {
   patch: string;
@@ -376,6 +379,108 @@ const sharedLanguage = (patch: ParsedPatch): string | undefined => {
   return shared;
 };
 
+const fileHeaders = new WeakMap<Theme, (file: DiffFile) => string>();
+
+/** Per-file header for multi-file patches, cached per theme for `linesFor`. */
+const fileHeaderFor = (theme: Theme): ((file: DiffFile) => string) => {
+  const cached = fileHeaders.get(theme);
+  if (cached) return cached;
+
+  const header = (file: DiffFile): string => {
+    const state =
+      file.kind === "added"
+        ? theme.fg("success", "+")
+        : file.kind === "deleted"
+          ? theme.fg("error", "-")
+          : file.kind === "renamed"
+            ? theme.fg("accent", "\u2192")
+            : theme.fg("accent", "\u25b8");
+    const counts = `${theme.fg("toolDiffAdded", `+${file.additions}`)} ${theme.fg("toolDiffRemoved", `-${file.deletions}`)}`;
+    return `${state} ${theme.fg("accent", theme.bold(file.path))}  ${counts}`;
+  };
+  fileHeaders.set(theme, header);
+  return header;
+};
+
+interface LiveDiff {
+  toolCallId: string;
+  widgetId: string;
+  patch?: string;
+  tui?: { requestRender(): void };
+  busy: boolean;
+  timer?: ReturnType<typeof setInterval>;
+}
+
+/** Lines of the live worktree diff widget shown while a mutating tool runs. */
+const renderLive = (live: LiveDiff, theme: Theme, width: number): string[] => {
+  const patch = live.patch;
+  if (!patch) return [];
+  const view = currentView();
+  if (!view.config.enabled) return [];
+
+  const cacheKey = `live:${live.toolCallId}`;
+  const model = modelFor(cacheKey, patch, parsePatch);
+  const named = new Set<string>();
+  for (const hunk of model.hunks) if (hunk.file !== undefined) named.add(hunk.file);
+  const headers = patch.match(/^diff --git /gm)?.length ?? 0;
+  const files = named.size || headers || 1;
+  const total = `${files} ${files === 1 ? "file" : "files"}`;
+  if (model.hunks.length === 0) {
+    return [theme.fg("dim", `live diff \u00b7 ${total} \u00b7 no text diff`)];
+  }
+
+  const summary = theme.fg("dim", `live diff \u00b7 ${total} \u00b7 +${model.additions} -${model.deletions}`);
+  const language = sharedLanguage(model);
+  return [
+    summary,
+    ...linesFor(cacheKey, model, view, theme, language, width, DIFF_LINES, {
+      note: truncatedNote(false, { keyHint: (_key, hint) => hint }),
+      fileHeader: fileHeaderFor(theme),
+    }),
+  ];
+};
+
+type CallRenderContext = {
+  cwd?: string;
+  isPartial?: boolean;
+  toolCallId?: string;
+  expanded?: boolean;
+  keyHint?: (key: string, hint: string) => string;
+};
+
+/** Header plus, while args stream, the projected pending diff for edit/write. */
+const renderCallWithPreview = (
+  header: string,
+  tool: "edit" | "write",
+  args: unknown,
+  theme: Theme,
+  context: CallRenderContext | undefined,
+  maxLines: number,
+): Text | ReturnType<typeof diffComponent> => {
+  if (!context?.isPartial || !context.cwd || context.toolCallId === undefined) {
+    return new Text(header, 0, 0);
+  }
+
+  const view = currentView();
+  if (!view.config.enabled) return new Text(header, 0, 0);
+
+  const preview = pendingPreview(tool, args, context.cwd);
+  if (!preview) return new Text(header, 0, 0);
+
+  const pendingHeader = `${header}${theme.fg("dim", ` \u00b7 ${preview.label}`)}`;
+  const language = getLanguageFromPath(preview.path);
+  const keyHint = context.keyHint ?? ((_key: string, hint: string) => hint);
+  const cacheKey = `pending:${context.toolCallId}`;
+
+  return diffComponent((width) => {
+    const model = modelFor(cacheKey, preview.patch, parsePatch);
+    const lines = linesFor(cacheKey, model, view, theme, language, width, maxLines, {
+      note: truncatedNote(Boolean(context.expanded), { keyHint }),
+    });
+    return [truncateToWidth(pendingHeader, width), ...lines];
+  });
+};
+
 // ── Extension entry ───────────────────────────────────────────────────────
 
 export default function pierreDiffs(pi: ExtensionAPI): void {
@@ -391,8 +496,10 @@ export default function pierreDiffs(pi: ExtensionAPI): void {
   pi.registerTool({
     ...editBase,
 
-    renderCall(args, theme) {
-      return new Text(theme.fg("toolTitle", theme.bold("edit ")) + theme.fg("accent", args.path), 0, 0);
+    renderCall(args, theme, context) {
+      const path = typeof args.path === "string" ? args.path : "";
+      const header = theme.fg("toolTitle", theme.bold("edit ")) + theme.fg("accent", path);
+      return renderCallWithPreview(header, "edit", args, theme, context, DIFF_LINES);
     },
 
     renderResult(result, { expanded }, theme, context) {
@@ -434,15 +541,16 @@ export default function pierreDiffs(pi: ExtensionAPI): void {
   pi.registerTool({
     ...writeBase,
 
-    renderCall(args, theme) {
-      const lines = addedFileLines(args.content);
-      return new Text(
+    renderCall(args, theme, context) {
+      const path = typeof args.path === "string" ? args.path : "";
+      const content = typeof args.content === "string" ? args.content : "";
+      const lines = addedFileLines(content);
+      const header =
         theme.fg("toolTitle", theme.bold("write ")) +
-          theme.fg("accent", args.path) +
-          theme.fg("dim", ` (${lines} lines)`),
-        0,
-        0,
-      );
+        theme.fg("accent", path) +
+        theme.fg("dim", ` (${lines} lines)`);
+      const maxLines = context?.expanded ? DIFF_LINES : WRITE_PREVIEW_LINES;
+      return renderCallWithPreview(header, "write", args, theme, context, maxLines);
     },
 
     renderResult(result, { expanded }, theme, context) {
@@ -475,13 +583,59 @@ export default function pierreDiffs(pi: ExtensionAPI): void {
   const watched = (event: { toolName: string; parentToolCallId?: string }): boolean =>
     options.toolDiffs && !event.parentToolCallId && !READ_ONLY_TOOLS.has(event.toolName);
 
+  const liveDiffs = new Map<string, LiveDiff>();
+
+  const stopLive = (toolCallId: string | undefined, ctx: unknown): void => {
+    if (!toolCallId) return;
+    const live = liveDiffs.get(toolCallId);
+    if (!live) return;
+    liveDiffs.delete(toolCallId);
+    if (live.timer !== undefined) clearInterval(live.timer);
+    const ui = (ctx as { ui?: { setWidget?: (id: string, content?: unknown) => void } } | undefined)?.ui;
+    ui?.setWidget?.(live.widgetId, undefined);
+  };
+
+  const pollLive = async (live: LiveDiff, ctx: { cwd: string; signal?: AbortSignal }): Promise<void> => {
+    if (live.busy || liveDiffs.get(live.toolCallId) !== live) return;
+    live.busy = true;
+    try {
+      const patch = await snapshots.peek(ctx.cwd, ctx.signal);
+      if (patch && patch !== live.patch && liveDiffs.get(live.toolCallId) === live) {
+        live.patch = patch;
+        live.tui?.requestRender();
+      }
+    } finally {
+      live.busy = false;
+    }
+  };
+
   pi.on("tool_call", async (event, ctx) => {
     if (!watched(event)) return;
     await snapshots.prime(ctx.cwd, ctx.signal);
+    if (INLINE_DIFF_TOOLS.has(event.toolName) || typeof ctx.ui?.setWidget !== "function") return;
+
+    const live: LiveDiff = {
+      toolCallId: event.toolCallId,
+      widgetId: `pierre-diffs-live:${event.toolCallId}`,
+      busy: false,
+    };
+    live.timer = setInterval(() => {
+      void pollLive(live, ctx);
+    }, LIVE_POLL_MS);
+    live.timer.unref?.();
+    liveDiffs.set(event.toolCallId, live);
+    ctx.ui.setWidget(live.widgetId, (tui, theme) => {
+      live.tui = tui;
+      return {
+        render: (width: number) => renderLive(live, theme, width),
+        invalidate: (): void => {},
+      };
+    });
   });
 
   pi.on("tool_result", async (event, ctx) => {
     if (!watched(event)) return;
+    stopLive(event.toolCallId, ctx);
     const patch = await snapshots.advance(ctx.cwd, ctx.signal);
     // edit/write already draw their patch inside the tool row.
     if (!patch || INLINE_DIFF_TOOLS.has(event.toolName)) return;
@@ -502,7 +656,12 @@ export default function pierreDiffs(pi: ExtensionAPI): void {
     });
   });
 
-  pi.on("session_shutdown", async () => {
+  pi.on("tool_execution_end", (event, ctx) => {
+    stopLive(event.toolCallId, ctx);
+  });
+
+  pi.on("session_shutdown", async (_event, ctx) => {
+    for (const toolCallId of [...liveDiffs.keys()]) stopLive(toolCallId, ctx);
     await snapshots.dispose();
   });
 
@@ -526,21 +685,9 @@ export default function pierreDiffs(pi: ExtensionAPI): void {
 
     // Syntax colours only when the block is one language all the way through.
     const language = sharedLanguage(model);
-    const fileHeader = (file: DiffFile): string => {
-      const state =
-        file.kind === "added"
-          ? theme.fg("success", "+")
-          : file.kind === "deleted"
-            ? theme.fg("error", "-")
-            : file.kind === "renamed"
-              ? theme.fg("accent", "\u2192")
-              : theme.fg("accent", "\u25b8");
-      const counts = `${theme.fg("toolDiffAdded", `+${file.additions}`)} ${theme.fg("toolDiffRemoved", `-${file.deletions}`)}`;
-      return `${state} ${theme.fg("accent", theme.bold(file.path))}  ${counts}`;
-    };
 
     return diffComponent((width) => {
-      const options = { note: truncatedNote(expanded, { keyHint }), fileHeader };
+      const options = { note: truncatedNote(expanded, { keyHint }), fileHeader: fileHeaderFor(theme) };
       return [summary, ...linesFor(cacheKey, model, view, theme, language, width, DIFF_LINES, options)];
     });
   });

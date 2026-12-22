@@ -7,10 +7,15 @@ word-level emphasis and hunk separators.
 Two sources feed it:
 
 - **`edit` and `write`** are re-registered, so their patch is drawn inside the
-tool row (the built-in renderer is what this replaces).
+tool row (the built-in renderer is what this replaces). While the call's
+arguments are still streaming, the row also projects the pending change from
+the current file on disk: `pending edit`, `pending overwrite` or
+`pending create`, replaced by the real patch when the tool settles.
 - **Anything else that changes files** — `bash` running a python heredoc, `sed`,
-a formatter, `ctx_edit`, an MCP tool — gets a diff block appended to the
-transcript after the tool result, built from a git snapshot of the worktree.
+a formatter, `ctx_edit`, an MCP tool — gets a live diff widget above the editor
+while it runs (the worktree is compared against the baseline every 250 ms,
+without rebaselining), then a diff block appended to the transcript after the
+tool result, built from a git snapshot of the worktree.
 
 **This is a native port, not a wrapper.** `@pierre/diffs` renders HTML into
 shadow DOM with CSS grid, which a terminal cannot do. What is ported is its
@@ -80,10 +85,17 @@ Notes:
 - A change with no text to draw (a mode change, a rename, a binary file) still
   gets a block, reading `no text diff (mode, rename or binary)` instead of
   staying silent about a file the tool did touch.
-- Diffs written as Markdown in a message (a ```` ```diff ```` fence) are **not**
-  affected. Pi renders message Markdown itself and extensions only get
-  `registerMarkdownTransformer`, which returns Markdown, so the pierre layout
-  cannot be injected there.
+- Pending previews are projected in memory from the file on disk and the
+  arguments received so far. An edit is previewed only when every `oldText`
+  matches exactly one region (and edits do not overlap); otherwise the row
+  keeps the plain header until the real result arrives. Files larger than
+  1 MB, paths outside the working directory and whole-file `write` rows that
+  only differ in their trailing newline get no preview.
+- The live widget shows the diff collected so far while a non-`edit`/`write`
+  mutating tool executes, and is cleared on `tool_result` or
+  `tool_execution_end`. In non-TUI contexts or when `setWidget` is unavailable,
+  only the final appended diff block is shown. `setWidget` polling starts only
+  for mutating tools and stops with the call.
 
 Resulting `settings.json` fragment:
 
@@ -111,13 +123,18 @@ Resulting `settings.json` fragment:
 1. `edit` and `write` are re-registered with the built-in definitions, replacing
    only `renderCall`/`renderResult` (execution, schemas and prompt metadata are
    inherited). `edit` renders `details.patch`; `write` renders the new file as an
-   all-additions diff.
+   all-additions diff. While `context.isPartial` is true, `renderCall` asks
+   `pending.ts` for a projected patch from the target file and the partial
+   arguments and renders it under the header.
 2. `snapshot.ts` watches the worktree for every other tool: `tool_call` makes
    sure a snapshot exists, `tool_result` takes another one, asks git for the
    patch between the two trees and appends a `pierre-diff` custom entry (which
-   does not reach the model). Read-only tools are skipped; nested calls are
-   skipped because the parent call reports them. The snapshot is written through
-   a temporary index, so the worktree, `.git/index` and `HEAD` are untouched.
+   does not reach the model). While the tool is running, `peek()` captures the
+   current worktree tree without moving the baseline, so the live widget can
+   show the same patch before the tool finishes. Read-only tools are skipped;
+   nested calls are skipped because the parent call reports them. The snapshot
+   is written through a temporary index, so the worktree, `.git/index` and
+   `HEAD` are untouched.
 3. `patch.ts` parses the unified patch into hunks with both line numbers and the
    file each hunk belongs to, and normalises row text the way the TUI measures
    it: tabs become three columns and a trailing `\r` is dropped, so the padding
@@ -146,7 +163,9 @@ Resulting `settings.json` fragment:
 - **Binary-only changes.** `git` reports them without hunks, so nothing is
   drawn.
 - **Cost.** One `git add -A` over the dirty files after each watched call:
-  4–11 ms on the repositories measured here, bounded by a 5 s timeout. A
+  4–11 ms on the repositories measured here, bounded by a 5 s timeout. While a
+  mutating call runs, the live widget polls `peek()` every 250 ms (same
+  `git add -A` cost per poll); the timer is cleared when the call ends. A
   repository that hits that timeout is left unwatched for the rest of the
   session (Esc does not count as a timeout). The snapshot index lives in the
   temp directory and is reused across calls, so only files whose stat data
@@ -166,6 +185,8 @@ built around that split:
 | cold render, 1200 rows | ~47ms | Same, paid once when you expand a very large diff |
 | `write` preview (28 rows) | ~2.6ms | Layout stops at the cap instead of painting 1200 rows and slicing |
 | worktree snapshot | 4–11ms per watched call | One `git add -A` over the dirty files through a warm temporary index |
+| live worktree poll | 4–11ms per 250ms while a tool runs | `peek()` snapshot without advancing the baseline |
+| pending edit/write preview | sync file read + capped line LCS | Only while `isPartial`; unmatched edits and files >1MB fall back to the header |
 | `auto` layout estimate | ~1ms per 1200 rows | One arithmetic pass over the pairs, once per cached render |
 
 Other guards:
@@ -187,7 +208,8 @@ Other guards:
 | `index.ts` | Extension wiring: tool renderers, caches, palette, `/diffs` command |
 | `options.ts` | Option schema (defaults, validation, settings list) + typed config |
 | `patch.ts` | Unified diff parser (both line numbers, file names), added-file model, gutter width |
-| `snapshot.ts` | Git worktree snapshots + tree-to-tree patch for non-`edit` tools |
+| `pending.ts` | Projected pending edit/write diffs while tool arguments stream |
+| `snapshot.ts` | Git worktree snapshots, peek and tree-to-tree patch for non-`edit` tools |
 | `words.ts` | Intra-line diff ranges (LCS over tokens) |
 | `ansi.ts` | Background overlay over highlighted text |
 | `render.ts` | Layout + painting. No Pi imports, fully unit tested |
@@ -196,5 +218,5 @@ Other guards:
 ## Tests
 
 ```sh
-node --test agent/extensions/pierre-diffs/*.test.ts
+cd agent/extensions/pierre-diffs && node --import ./tests/ts-resolve.mjs --test *.test.ts tests/*.test.ts
 ```

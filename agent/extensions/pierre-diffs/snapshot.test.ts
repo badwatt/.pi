@@ -120,6 +120,36 @@ test("advance reports a deleted file by name", async () => {
   }
 });
 
+test("peek reports the current worktree diff without rebaselining", async () => {
+  const repo = await makeRepo();
+  const snapshots = createSnapshotter(run, { dir: repo.state });
+  try {
+    // Before a baseline exists there is nothing to compare against.
+    assert.equal(await snapshots.peek(repo.dir), undefined);
+    await snapshots.prime(repo.dir);
+
+    await writeFile(join(repo.dir, "a.txt"), "one\nPEEK\nthree\n");
+    const first = await snapshots.peek(repo.dir);
+    assert.ok(first);
+    assert.match(first, /^-two$/m);
+    assert.match(first, /^\+PEEK$/m);
+
+    await writeFile(join(repo.dir, "a.txt"), "one\nPEEK\nthree\nfour\n");
+    const second = await snapshots.peek(repo.dir);
+    assert.ok(second);
+    // Still compared to the original baseline, so both changes stay visible.
+    assert.match(second, /^\+PEEK$/m);
+    assert.match(second, /^\+four$/m);
+
+    const advanced = await snapshots.advance(repo.dir);
+    assert.equal(advanced, second);
+    assert.equal(await snapshots.peek(repo.dir), undefined);
+  } finally {
+    await snapshots.dispose();
+    await repo.cleanup();
+  }
+});
+
 test("advance without changes yields nothing and keeps the baseline", async () => {
   const repo = await makeRepo();
   const snapshots = createSnapshotter(run, { dir: repo.state });
@@ -143,6 +173,7 @@ test("a directory that is not a repository yields nothing", async () => {
   try {
     await snapshots.prime(dir);
     assert.equal(await snapshots.advance(dir), undefined);
+    assert.equal(await snapshots.peek(dir), undefined);
   } finally {
     await snapshots.dispose();
     await rm(dir, { recursive: true, force: true });
