@@ -1,6 +1,6 @@
 /** The `/usage` provider picker component. */
-import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
-import { Container, DynamicBorder, Input, Spacer, Text, type Focusable, type TUI } from "@earendil-works/pi-tui";
+import { DynamicBorder, type KeybindingsManager, type Theme } from "@earendil-works/pi-coding-agent";
+import { Container, Input, Spacer, Text, type Focusable, type TUI } from "@earendil-works/pi-tui";
 import {
   clampPercent,
   colorForPercent,
