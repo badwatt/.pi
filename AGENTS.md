@@ -80,6 +80,12 @@ Rules:
 
 ## Verification
 
+- **Local extensions are always TDD and 100 % line coverage.** Write the failing test
+  first, then the implementation, for every behaviour change in a local extension, and
+  keep its measured line coverage at 100 %. This applies to the local extensions
+  maintained in this repo, not to every directory found under `agent/extensions/`:
+  vendored third-party bundles, config-only directories, and externally installed
+  packages are out of scope.
 - Behaviour worth checking gets tests beside the extension, in
   `agent/extensions/<name>/tests/`.
 - Unit tests are plain Node — no test framework dependency:
