@@ -53,6 +53,7 @@ daemon: the extension requested `/agentmemory/health` there.
 | --- | --- |
 | `index.ts` | thin entry: re-exports the bundle, because pi discovers `agent/extensions/<name>/index.ts` |
 | `agentmemory.mjs` | `dist/index.mjs` from the published package, patched in `getBaseUrl` only |
+| `scripts/update-vendor.mjs` | Re-vendors a local package directory, re-applies the patch, copies `LICENSE` and `skills/` (`node scripts/update-vendor.mjs <package-dir> [--target=<dir>] [--no-skills]`) |
 | `skills/` | the package's skills. pi discovers skills from `~/.agents/skills`, not from an extension directory, so vendoring took all 17 of them out of the skill list — each one is symlinked into `~/.agents/skills` so the vendored copy stays the single source |
 | `LICENSE` | Apache-2.0, from the package |
 
@@ -83,5 +84,14 @@ lines are defensive or unreachable from the extension entry point:
 
 ## Updating
 
-Re-copy `dist/index.mjs`, re-apply the `getBaseUrl` patch (the `envFileUrl` helper plus one
-line), and re-run the pty probe. Do not edit anything else in the bundle.
+Use the script instead of hand-copying and patching:
+
+```sh
+node scripts/update-vendor.mjs /path/to/@agentmemory/pi
+```
+
+It copies `dist/index.mjs`, applies the documented `getBaseUrl` patch (idempotent;
+fails loudly if upstream changed that line), copies `LICENSE` and `skills/`, and reports
+the package version. `--no-skills` skips the skills tree and `--target=<dir>` writes
+somewhere else. Do not edit anything else in the bundle. Re-run the suite and the pty
+probe after updating.

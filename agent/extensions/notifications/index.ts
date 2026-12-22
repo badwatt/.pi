@@ -15,7 +15,7 @@
  */
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { Markdown, type AutocompleteItem, type MarkdownTheme } from "@mariozechner/pi-tui";
-import { getExtSetting, setExtSetting } from "../extension-settings/index.js";
+import { getExtSettingValidated, setExtSetting } from "../extension-settings/index.js";
 import {
   buildNotificationContent,
   buildOscNotification,
@@ -61,11 +61,15 @@ const SUBCOMMANDS: AutocompleteItem[] = [
   { value: "status", label: "status" },
 ];
 
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+
+const notificationsEnabled = (): boolean => getExtSettingValidated("notifications", true, isBoolean);
+
 // ── Extension entry ────────────────────────────────────────────────────
 
 export default function (pi: ExtensionAPI): void {
   pi.on("agent_end", (event) => {
-    if (!getExtSetting("notifications", true)) return;
+    if (!notificationsEnabled()) return;
     const text = extractLastAssistantText(event.messages ?? []);
     const { title, body } = buildNotificationContent(text ? toPlainText(text) : "");
     notify(title, body);
@@ -79,7 +83,7 @@ export default function (pi: ExtensionAPI): void {
     },
     handler: async (args, ctx) => {
       const arg = args.trim().toLowerCase();
-      const current = getExtSetting("notifications", true);
+      const current = notificationsEnabled();
       const label = (value: boolean): string => (value ? "enabled" : "disabled");
 
       if (arg === "status") {

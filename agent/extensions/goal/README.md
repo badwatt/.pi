@@ -66,37 +66,39 @@ Goals can be removed with `/goal-clear` (archives the current goal) or **`/goal-
 
 ```sh
 cd agent/extensions/goal
-node --test tests/*.test.ts
+node --import ./tests/ts-resolve.mjs --test tests/*.test.ts
 ```
 
-The suite runs under plain `node --test` (no Pi packages are required). It exercises the
-pure and storage/service modules directly: command table and controls, i18n, settings
-(schema/files/resolve/mutate), startup and user modules, record/policy/task modules,
-prompts and message parsing, scheduler rules and state, accounting, watch/interruption,
-ledger (validate/index/queries/reconstruct/checkpoint/store), activity derivation, goal
+`tests/ts-resolve.mjs` maps the Pi packages (`@earendil-works/pi-{coding-agent,tui,ai}`,
+`@mariozechner/pi-*`) and `typebox` to `tests/pi-stub.mjs`, and redirects the lazy
+`goal-rpc` import used by the startup test so it does not pull the command/dialog graph
+just to assert a no-op handler. The suite exercises the pure and storage/service modules
+directly: command table and controls, i18n, settings (schema/files/resolve/mutate), startup
+and user modules, record/policy/task modules, prompts and message parsing, scheduler rules
+and state, accounting, watch/interruption, ledger
+(validate/index/queries/reconstruct/checkpoint/store), activity derivation, goal
 files/paths/locks/snapshots/migration, root resolution, storage toggle, pooling, reconcile,
 compaction delta, detail pages, verify command, drafting, lifecycle, progress, cache stats,
-prompt cache, auditor selector/prompt, widgets models/viewport/scroll/height, and the
-questionnaire adapter.
+prompt cache, auditor selector/prompt, widgets models/viewport/scroll/height, renderer
+formatting, the questionnaire adapter, and the orchestration layers
+(`goal-context-parts`, `goal-live-persist`, `goal-live-retention`, `goal-recovery`,
+`goal-runtime`, `goal-service`, `goal-view`).
 
 Coverage is measured with:
 
 ```sh
-node --test --experimental-test-coverage --test-coverage-exclude='**/*.test.ts' tests/*.test.ts
+node --import ./tests/ts-resolve.mjs --test --experimental-test-coverage \
+  --test-coverage-exclude='**/*.test.ts' --test-coverage-exclude='**/tests/*.mjs' \
+  tests/*.test.ts
 ```
 
-Every module loaded by the suite is at 100 % line coverage except the defensive catch at
-`extensions/storage/goal-files.ts:194-195` (`mergeGoalPromptFromDisk` swallows any error from
-`resolveGoalPath`/`parseGoalFile`, which the safe-path check already prevents).
+Every module loaded by the suite is at 100 % line coverage except the pre-existing
+defensive catch at `extensions/storage/goal-files.ts:194-195` (`mergeGoalPromptFromDisk`
+swallows any error from `resolveGoalPath`/`parseGoalFile`, which the safe-path check already
+prevents). The `tests/*.mjs` helpers are stubs, not extension source.
 
-Modules that import `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`,
-`@earendil-works/pi-ai` or `typebox` at runtime are not imported by this suite, because the
-test command has no loader for Pi packages. They are the extension entry (`goal.ts`), shell,
-commands/events/format/render, auditor and oracle engines, tool definitions, session/runtime
-wiring, status/menus/dialogs, widgets renderers and the draft prompts. Testing them would
-require a stub loader (like `questionnaire/usage`) and is a follow-up.
-
-Still untested although importable without Pi packages: `goal-context-parts.ts`,
-`goal-live-persist.ts`, `goal-live-retention.ts`, `goal-recovery.ts`, `goal-runtime.ts`,
-`goal-service.ts` and `goal-view.ts`. They are orchestration layers whose side effects are
-exercised through the extension itself; unit coverage for them is a follow-up.
+Modules that import Pi packages at runtime and are not yet exercised by this suite remain
+the extension entry (`goal.ts`), shell/engine, commands/events, auditor/oracle engines, tool
+definitions and task tools, settings menu/dialogs, widgets renderers and draft prompts.
+They load lazily behind the extension entry; testing them needs deeper Pi/TUI behaviour
+stubs and is a follow-up.

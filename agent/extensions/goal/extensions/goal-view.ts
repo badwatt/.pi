@@ -44,6 +44,8 @@ interface GoalViewDeps {
 	isInterruptionHeld(): boolean;
 	getCommands(): GoalCommands | undefined;
 	isStalled(): boolean;
+	/** Test seam for the dynamic dashboard import. */
+	loadWidget?: () => Promise<typeof import("./widgets/goal-widget.ts")>;
 }
 
 /**
@@ -187,7 +189,8 @@ export class GoalView {
 		const storage = goalStorageContext(ctx);
 		// The dashboard code loads the first time a goal is shown, so sessions
 		// without a goal never pay for it.
-		void import("./widgets/goal-widget.ts").then(({ makeGoalWidgetFactory }) => {
+		const loadWidget = this.deps.loadWidget ?? (() => import("./widgets/goal-widget.ts"));
+		void loadWidget().then(({ makeGoalWidgetFactory }) => {
 			if (this.widgetRequest !== request) return; // cleared while loading
 			ctx.ui.setWidget(
 				GOAL_WIDGET_KEY,

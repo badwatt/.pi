@@ -21,7 +21,7 @@ which upstream does not have.
 | `extractOllamaCloudUsageFromPayload`, `fetchOllamaCloudUsage` | `core.ts` |
 | Both providers in `ProviderKey`, `PiProviderId`, `PROVIDER_HOSTS`, `providerFromId`, `providerToPiProviderId`, `fetchAllUsages` | `core.ts` |
 | `monthly`, `monthlyLabel`, `monthlyResetsAt`, `monthlyResetsIn` on `UsageData` (a third window) | `core.ts` |
-| Both providers in `PROVIDERS`, their labels, their dispatch cases, the `30d` lane and the panel's monthly row | `index.ts` |
+| Both providers in `PROVIDERS`, their labels, their dispatch cases, the `30d` lane and the panel's monthly row | `providers.ts`, `fetchers.ts`, `selector.ts`, `index.ts` |
 | `tests/opencode-go.test.ts`, `tests/ollama-cloud.test.ts` | new |
 
 **Radius** is the odd one out: it is a prepaid **balance**, not a rate window. Its balance
@@ -124,6 +124,12 @@ Detection requires both the provider id `opencode-go` **and** a base URL on
 `opencode.ai`: the same provider routed through a proxy does not spend OpenCode's
 quota, and showing its bars there would be wrong.
 
+`index.ts` is wiring only: provider order/labels and account-value formatting live in
+`providers.ts`, the `/usage` picker component in `selector.ts`, and the per-provider
+fetch dispatch in `fetchers.ts`. Every provider fetch still carries the shared HTTP
+timeout (`DEFAULT_FETCH_TIMEOUT_MS`) and is wrapped in an error boundary so one API's
+unexpected throw becomes that provider's error result instead of rejecting the poll.
+
 ## Updating
 
 Upstream is copied, not patched by script, so an update is: re-copy
@@ -135,7 +141,8 @@ which is this repo's convention, and the published package uses a bare `./core`.
 ## Tests
 
 ```sh
-cd agent/extensions/usage && node --test tests/*.test.ts
+cd agent/extensions/usage && node --import ./tests/ts-resolve.mjs --test tests/*.test.ts
 ```
 
-`core.ts` has no sibling imports, so no resolver hook is needed.
+`core.ts` has no sibling imports; the extension wiring and selector use Pi packages,
+so tests resolve them through `tests/ts-resolve.mjs` and `tests/pi-stub.mjs`.

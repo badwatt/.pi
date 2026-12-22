@@ -30,6 +30,7 @@ import {
   isWebToolName,
   type ModelRef,
 } from "./format.js";
+import { installLayoutTopRow, type LayoutComponent } from "./layout-adapter.js";
 const RENDER_INTERVAL_MS = 30_000;
 // ── State ──────────────────────────────────────────────────────────────
 type TuiRef = { requestRender(): void };
@@ -87,6 +88,21 @@ const state: FooterState = {
   webCalls: 0,
 };
 const requestRender = (): void => state.footer?.tui.requestRender();
+
+/** Runtime guard for a Pi model-like object; keeps casts out of the render path. */
+const modelRefOf = (value: unknown): ModelRef | null => {
+  if (typeof value !== "object" || value === null || !("id" in value)) return null;
+  const id = value.id;
+  if (typeof id !== "string") return null;
+  const provider = "provider" in value && typeof value.provider === "string" ? value.provider : undefined;
+  return { id, ...(provider === undefined ? {} : { provider }) };
+};
+
+const tuiRefOf = (value: unknown): { requestRender?: () => void } | null => {
+  if (typeof value !== "object" || value === null || !("requestRender" in value)) return null;
+  const requestRender = value.requestRender;
+  return typeof requestRender === "function" ? { requestRender: () => requestRender.call(value) } : {};
+};
 const resetTimings = (): void => {
   state.agentStartMs = 0;
   state.lastTps = 0;
@@ -123,8 +139,8 @@ const contextUsagePercent = (ctx: ExtensionContext): number => {
 const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
   state.cwd = ctx.cwd;
-  state.model = (ctx.model as ModelRef | null) ?? null;
-  state.leanCtx = (pi.getAllTools?.() ?? []).some((tool: any) => tool?.name === "ctx_read");
+  state.model = modelRefOf(ctx.model);
+  state.leanCtx = (pi.getAllTools?.() ?? []).some((tool) => tool?.name === "ctx_read");
   ctx.ui.setFooter((tui, theme, data) => {
     const unsubscribe = data.onBranchChange(() => tui.requestRender());
     const timer = setInterval(() => tui.requestRender(), RENDER_INTERVAL_MS);
@@ -138,7 +154,7 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
       dispose,
       invalidate() { },
       render(width: number): string[] {
-        const model = resolveModel(state.model, ctx.model as ModelRef | null);
+        const model = resolveModel(state.model, modelRefOf(ctx.model));
         const thinking = state.footer ? pi.getThinkingLevel() : "off";
         const statuses = data.getExtensionStatuses();
         const segments = [
@@ -151,7 +167,7 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
         // Each remaining status carries its own colour; the agentmemory marker is
         // the only one that is reduced to its emoji.
         const others = otherStatuses(
-          [...statuses].filter(([key]) => key !== MEMORY_STATUS_KEY && !USAGE_STATUS_KEYS.includes(key as never)),
+          [...statuses].filter(([key]) => key !== MEMORY_STATUS_KEY && !USAGE_STATUS_KEYS.includes(key)),
         );
         if (others.length > 0) {
           segments.push(
@@ -203,85 +219,13 @@ const installFooter = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
  */
 const USAGE_WIDGET_ID = "status-bars-usage";
 
-/**
- * Pi's layout tree is reachable through a global symbol, the same one gentle-shell
- * uses (`Symbol.for`, so it is stable across module instances). A component can
- * expose `[NODE]()` instead of `render()` to be placed by the layout engine, which
- * is the only way to put a row **above** Pi's whole fullscreen frame: widgets stop
- * above the editor, and `setHeader` is the startup banner and scrolls away.
- *
- * This is Pi internals, not an API. Everything is guarded and falls back to the
- * widget above the input, so a Pi release that moves these internals loses the top
- * row instead of breaking the bars.
- */
-const LAYOUT_NODE = Symbol.for("@earendil-works/pi-tui/layout-node");
-
-type LayoutNode = {
-  type: string;
-  entries?: unknown[];
-  gap?: number;
-  align?: "stretch" | "start" | "center" | "end";
-};
-type LayoutComponent = {
-  render: (width: number) => string[];
-  invalidate: () => void;
-  [LAYOUT_NODE]?: () => LayoutNode;
-};
-type LayoutHost = {
-  mode?: string;
-  layoutRoot?: LayoutComponent;
-  requestRender?: () => void;
-};
-
-/**
- * Put `bar` as a new row at the very top of Pi's fullscreen layout.
- *
- * Returns false when the internals are not there (or are not shaped as expected),
- * so the caller can keep the widget fallback.
- */
-const installLayoutTopRow = (tui: unknown, bar: LayoutComponent): boolean => {
-  try {
-    const host = tui as LayoutHost;
-    if (host.mode !== "fullscreen") return false;
-    const root = host.layoutRoot;
-    if (!root || typeof root[LAYOUT_NODE] !== "function") return false;
-    const replaced = (): LayoutNode => ({
-      type: "vstack",
-      gap: 0,
-      align: "stretch",
-      entries: [
-        { component: bar, basis: "auto", grow: 0, shrink: 0, minSize: 1 },
-        { component: frame, basis: 0, grow: 1, shrink: 1, minSize: 1 },
-      ],
-    });
-    // The frame Pi would have painted, kept as its own node so scrolling, the
-    // editor and the footer keep working exactly as before.
-    const original = root[LAYOUT_NODE]!;
-    const frame: LayoutComponent = {
-      render: () => [],
-      invalidate() {},
-      [LAYOUT_NODE]: () => original.call(root),
-    };
-    root[LAYOUT_NODE] = replaced;
-    // Undo on dispose: a reload must not wrap the layout twice.
-    state.restoreTopRow = () => {
-      if (root[LAYOUT_NODE] === replaced) root[LAYOUT_NODE] = original;
-      host.requestRender?.();
-    };
-    host.requestRender?.();
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
   if (ctx.mode !== "tui") return;
   state.usageWidget = true;
   ctx.ui.setWidget(
     USAGE_WIDGET_ID,
     (_tui, theme) => {
-      state.usageTui = _tui as { requestRender?: () => void };
+      state.usageTui = tuiRefOf(_tui);
       const renderRow = (width: number): string[] => {
         const hasBar =
           state.topUsages.length > 0 || Boolean(state.topMemory) || state.leanCtx || state.webCalls > 0;
@@ -310,8 +254,10 @@ const installUsageWidget = (pi: ExtensionAPI, ctx: ExtensionContext): void => {
       };
       // The pinned top row when Pi's layout is available; otherwise this widget —
       // the same line, one row above the input.
-      if (installLayoutTopRow(_tui, bar)) {
+      const installed = installLayoutTopRow(_tui, bar);
+      if (installed.installed) {
         state.topRow = true;
+        state.restoreTopRow = installed.restore;
         return { invalidate() {}, render: () => [] };
       }
       return bar;
@@ -405,7 +351,7 @@ export default function(pi: ExtensionAPI): void {
     repaintBars();
   });
   pi.on("model_select", (event) => {
-    state.model = (event.model as ModelRef | null) ?? null;
+    state.model = modelRefOf(event.model);
     repaintSoon();
   });
   pi.on("after_provider_response", () => repaintSoon());

@@ -372,4 +372,11 @@ test("invalidate, dispose and completed view ignore input", () => {
 	// Render at a different width drops the press so click is ignored.
 	pressed.render(90);
 	assert.equal(pressed.handleMouse({ type: "click", button: "left", x: 2, y: row, width: 80, height: 30, screenX: 2, screenY: row } as never), undefined);
+
+	// A stale editingQuestion/state pair closes the editor without writing an answer.
+	const stale = make({ rows: 30 });
+	stale.render(80);
+	(stale as any).editingQuestion = 99;
+	assert.doesNotThrow(() => (stale as any).submitCustom("late"));
+	assert.equal((stale as any).editingQuestion, undefined);
 });

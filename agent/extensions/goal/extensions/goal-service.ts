@@ -422,8 +422,12 @@ export class GoalService {
 			const diskRevision = freshDisk.revision ?? 0;
 			if (diskRevision !== capturedRevision) {
 				// Retry once against the fresh state; the transition validation
-				// below is the guard for task status/structure changes.
-				if (retriesLeft > 0) return this.updateTaskAttempt(ctx, spec, retriesLeft - 1);
+				// below is the guard for task status/structure changes. Release the
+				// lock first so the retry can acquire it again.
+				if (retriesLeft > 0) {
+					lock.release();
+					return this.updateTaskAttempt(ctx, spec, retriesLeft - 1);
+				}
 				return { ok: false, message: `Goal ${current.id} was modified by another process (revision ${capturedRevision} -> ${diskRevision}); current revision is ${diskRevision}. The task was not updated.` };
 			}
 			const base = mergeGoalPromptFromDisk(ctx, current);

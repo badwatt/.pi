@@ -86,10 +86,55 @@ const wireQuestions = (questions: Record<string, DecisionQuestion>): Record<stri
     Object.entries(questions).map(([id, q]) => [id, q.type === "bool" ? { ...q, type: "noul" as "bool" } : q]),
   );
 
-const toAnswer = (q: DecisionQuestion, a: Record<string, unknown>): Record<string, unknown> => {
-  if (q.type === "choice") return { type: "choice", choice: a.choice, probabilities: a.probabilities, confidence: a.confidence };
-  if (q.type === "score") return { type: "score", score: a.score, confidence: a.confidence };
-  return { type: "bool", probability: a.noul };
+const requiredNumber = (value: unknown, field: string, id: string): number => {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`Ollama System One returned an invalid ${field} for ${id}`);
+  }
+  return value;
+};
+
+const parseProbabilities = (value: unknown, id: string): Record<string, number> => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`Ollama System One returned invalid probabilities for ${id}`);
+  }
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, probability]) => [
+      key,
+      requiredNumber(probability, `probability for ${id}.${key}`, id),
+    ]),
+  );
+};
+
+const toAnswer = (q: DecisionQuestion, answer: unknown, id: string): Record<string, unknown> => {
+  if (answer === null || typeof answer !== "object" || Array.isArray(answer)) {
+    throw new Error(`Ollama System One did not return an answer for ${id}`);
+  }
+  const record = answer as Record<string, unknown>;
+  if (q.type === "choice") {
+    if (record.type !== "choice" || typeof record.choice !== "string") {
+      throw new Error(`Ollama System One did not return a choice answer for ${id}`);
+    }
+    return {
+      type: "choice",
+      choice: record.choice,
+      probabilities: parseProbabilities(record.probabilities, id),
+      confidence: requiredNumber(record.confidence, `confidence for ${id}`, id),
+    };
+  }
+  if (q.type === "score") {
+    if (record.type !== "score") {
+      throw new Error(`Ollama System One did not return a score answer for ${id}`);
+    }
+    return {
+      type: "score",
+      score: requiredNumber(record.score, `score for ${id}`, id),
+      confidence: requiredNumber(record.confidence, `confidence for ${id}`, id),
+    };
+  }
+  if (record.type !== "noul") {
+    throw new Error(`Ollama System One did not return a bool answer for ${id}`);
+  }
+  return { type: "bool", probability: requiredNumber(record.noul, `probability for ${id}`, id) };
 };
 
 const decisionUsage = (
@@ -135,7 +180,7 @@ const classifyDecision = async (
     const body = await res.json();
     if (!res.ok) throw new Error(`Ollama System One error (${res.status}): ${JSON.stringify(body)}`);
     const answers = Object.fromEntries(
-      Object.entries(context.questions).map(([id, q]) => [id, toAnswer(q, body.answers?.[id] ?? {})]),
+      Object.entries(context.questions).map(([id, q]) => [id, toAnswer(q, body.answers?.[id], id)]),
     );
     return {
       ...base,
@@ -211,6 +256,13 @@ export default async function (pi: ExtensionAPI) {
   registerMergedProvider();
 
   pi.on("session_start", async (_event: any, ctx: any) => {
+    // A persisted catalog already lists the decision models; reuse it and skip
+    // the background `/v1/models` + `/api/show` round trips when possible.
+    const known = ctx?.modelRegistry?.getModelsOfType?.("classifier", "ollama-cloud") ?? [];
+    if (Array.isArray(known) && known.length > 0) {
+      registerMergedProvider(known as DecisionModelConfig[]);
+      return;
+    }
     registerMergedProvider();
     // The live decision catalogue, once the scoped list has already been resolved: a
     // second registration is cheap and keeps the network off the critical path.

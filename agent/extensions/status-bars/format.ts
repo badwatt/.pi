@@ -147,7 +147,7 @@ export const memoryMark = (theme: Theme, value: string | undefined): string => {
 export const otherStatuses = (entries: Iterable<[string, string]>): StatusSegment[] => {
   const out: StatusSegment[] = [];
   for (const [key, value] of entries) {
-    if (IGNORED_STATUS_KEYS.includes(key as never)) continue;
+    if (IGNORED_STATUS_KEYS.includes(key)) continue;
     if (!value?.trim()) continue;
     out.push({ text: value, color: "dim" });
   }
@@ -171,13 +171,13 @@ export const otherStatuses = (entries: Iterable<[string, string]>): StatusSegmen
  * `usage` draws the Ollama Cloud gauges now, so showing that key too would put
  * two Ollama sets on screen the moment the plugin's `usageStatus` is turned back on.
  */
-export const IGNORED_STATUS_KEYS = ["ollama-usage"] as const;
+export const IGNORED_STATUS_KEYS: readonly string[] = ["ollama-usage"];
 
 /**
  * Statuses that belong to the top bar's right side: the usage indicators other
  * extensions publish. Everything else stays in the bottom bar.
  */
-export const USAGE_STATUS_KEYS = ["usage"] as const;
+export const USAGE_STATUS_KEYS: readonly string[] = ["usage"];
 
 /**
  * lean-ctx's mark: a feather, for a context trimmed to fit.
@@ -287,9 +287,7 @@ export const displayPercent = (percent: number): string => {
  */
 export const renderRule = (theme: Theme, width: number, level: string): string => {
   const line = "─".repeat(Math.max(0, Math.floor(width)));
-  const border = (theme as unknown as {
-    getThinkingBorderColor?: (thinkingLevel: string) => (text: string) => string;
-  }).getThinkingBorderColor;
+  const border = (theme as { getThinkingBorderColor?: (thinkingLevel: string) => (text: string) => string }).getThinkingBorderColor;
   if (typeof border === "function") {
     try {
       return border.call(theme, level)(line);

@@ -277,7 +277,7 @@ test("live worktree widget updates while a mutating tool runs", async () => {
 	component.invalidate();
 
 	harness.patches.push(PATCH);
-	await sleep(320);
+	await sleep(650);
 	assert.ok(renders >= 1);
 	const lines = component.render(80).join("\n");
 	assert.match(lines, /live diff/);
@@ -289,7 +289,7 @@ test("live worktree widget updates while a mutating tool runs", async () => {
 	// A later poll sees a new patch and repaints the same widget.
 	const secondPatch = `diff --git a/bin.ts b/bin.ts\n--- a/bin.ts\n+++ b/bin.ts\n@@ -1 +1 @@\n-a\n+b\n`;
 	harness.patches.push(secondPatch);
-	await sleep(320);
+	await sleep(650);
 	assert.ok(renders >= 2);
 	assert.match(component.render(80).join("\n"), />b</);
 
@@ -303,7 +303,7 @@ test("live worktree widget updates while a mutating tool runs", async () => {
 	await call({ toolName: "bash", toolCallId: "live-2" }, ctx);
 	const component2 = widgets.get("pierre-diffs-live:live-2")(tui, theme);
 	harness.patches.push("diff --git a/bin b/bin\nBinary files differ\n");
-	await sleep(320);
+	await sleep(650);
 	assert.match(component2.render(80).join("\n"), /no text diff/);
 	setExtSetting("pierre-diffs", { enabled: false });
 	harness.handlers.get("session_start")!({});

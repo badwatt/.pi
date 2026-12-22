@@ -5,6 +5,7 @@ import {
 	DECISION_MAX_IMAGES,
 	assembleDecisionModels,
 	assembleModels,
+	clearModelDetailsCache,
 	fetchModelDetails,
 	fetchModelIds,
 	isChatModel,
@@ -18,6 +19,7 @@ import { GENERATED_MODELS } from "../models.generated.ts";
 type Handler = (url: string, init: any) => { status: number; body: unknown } | unknown;
 const withFetch = async (handler: Handler, fn: () => Promise<void>) => {
 	const original = globalThis.fetch;
+	clearModelDetailsCache();
 	globalThis.fetch = (async (url: any, init: any) => {
 		const result = handler(String(url), init) as { status: number; body: unknown };
 		const status = result?.status ?? 200;
@@ -177,6 +179,28 @@ test("fetchModelDetails handles success, auth, errors and validation", async () 
 		if (previous === undefined) delete process.env.OLLAMA_API_KEY;
 		else process.env.OLLAMA_API_KEY = previous;
 	}
+	// Fetching the same model again uses the cache; force bypasses it; a short TTL expires.
+	let detailCalls = 0;
+	await withFetch((url) => {
+		detailCalls++;
+		return { status: 200, body: url ? SHOW_OK : SHOW_OK };
+	}, async () => {
+		await fetchModelDetails("cached-model");
+		await fetchModelDetails("cached-model");
+		assert.equal(detailCalls, 1);
+		await fetchModelDetails("cached-model", undefined, 10000, { force: true });
+		assert.equal(detailCalls, 2);
+		await fetchModelDetails("cached-model", undefined, 10000, { force: true, cacheTtlMs: 1 });
+		detailCalls = 0;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await fetchModelDetails("cached-model", undefined, 10000, { cacheTtlMs: 1 });
+		assert.equal(detailCalls, 1);
+		// Caching can be disabled entirely.
+		await fetchModelDetails("cached-model", undefined, 10000, { cacheTtlMs: 0 });
+		assert.equal(detailCalls, 2);
+		// More than 128 distinct models evicts the oldest cache entries.
+		for (let index = 0; index < 130; index++) await fetchModelDetails(`bulk-${index}`);
+	});
 });
 
 test("fetchModelDetails transport error without error message", async () => {

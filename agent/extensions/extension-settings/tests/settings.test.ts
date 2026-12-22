@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import extensionSettings, { getExtSetting, loadExtSettings, saveExtSettings, setExtSetting } from "../index.ts";
+import extensionSettings, { getExtSetting, getExtSettingValidated, loadExtSettings, saveExtSettings, setExtSetting } from "../index.ts";
 
 const withDir = async (fn: (dir: string) => void | Promise<void>) => {
 	const dir = mkdtempSync(join(tmpdir(), "ext-settings-"));
@@ -75,6 +75,16 @@ test("saveExtSettings replaces extensionSettings and logs write failures", async
 		}
 		assert.equal(errors.length, 1);
 		assert.match(String(errors[0]), /Failed to write settings\.json/);
+	});
+});
+
+test("getExtSettingValidated returns valid values and falls back on wrong types", async () => {
+	await withDir(() => {
+		writeFileSync(join(process.env.EXT_SETTINGS_TEST_AGENT_DIR!, "settings.json"), JSON.stringify({ extensionSettings: { flag: "yes", good: false } }));
+		const isBool = (value: unknown): value is boolean => typeof value === "boolean";
+		assert.equal(getExtSettingValidated("flag", true, isBool), true);
+		assert.equal(getExtSettingValidated("good", true, isBool), false);
+		assert.equal(getExtSettingValidated("missing", true, isBool), true);
 	});
 });
 

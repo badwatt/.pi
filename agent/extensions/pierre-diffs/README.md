@@ -13,7 +13,7 @@ the current file on disk: `pending edit`, `pending overwrite` or
 `pending create`, replaced by the real patch when the tool settles.
 - **Anything else that changes files** — `bash` running a python heredoc, `sed`,
 a formatter, `ctx_edit`, an MCP tool — gets a live diff widget above the editor
-while it runs (the worktree is compared against the baseline every 250 ms,
+while it runs (the worktree is compared against the baseline every 500 ms,
 without rebaselining), then a diff block appended to the transcript after the
 tool result, built from a git snapshot of the worktree.
 
@@ -164,7 +164,7 @@ Resulting `settings.json` fragment:
   drawn.
 - **Cost.** One `git add -A` over the dirty files after each watched call:
   4–11 ms on the repositories measured here, bounded by a 5 s timeout. While a
-  mutating call runs, the live widget polls `peek()` every 250 ms (same
+  mutating call runs, the live widget polls `peek()` every 500 ms (same
   `git add -A` cost per poll); the timer is cleared when the call ends. A
   repository that hits that timeout is left unwatched for the rest of the
   session (Esc does not count as a timeout). The snapshot index lives in the
@@ -185,8 +185,8 @@ built around that split:
 | cold render, 1200 rows | ~47ms | Same, paid once when you expand a very large diff |
 | `write` preview (28 rows) | ~2.6ms | Layout stops at the cap instead of painting 1200 rows and slicing |
 | worktree snapshot | 4–11ms per watched call | One `git add -A` over the dirty files through a warm temporary index |
-| live worktree poll | 4–11ms per 250ms while a tool runs | `peek()` snapshot without advancing the baseline |
-| pending edit/write preview | sync file read + capped line LCS | Only while `isPartial`; unmatched edits and files >1MB fall back to the header |
+| live worktree poll | 4–11ms per 500ms while a tool runs | `peek()` snapshot without advancing the baseline |
+| pending edit/write preview | cached file read (mtime/ctime/size) + capped line LCS | Only while `isPartial`; unmatched edits and files >1MB fall back to the header |
 | `auto` layout estimate | ~1ms per 1200 rows | One arithmetic pass over the pairs, once per cached render |
 
 Other guards:

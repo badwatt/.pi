@@ -15,6 +15,8 @@ import { isAbsolute, relative, resolve } from "node:path";
 
 /** Larger files are not read for a preview: the TUI must not stall on them. */
 const MAX_PREVIEW_BYTES = 1_000_000;
+/** Small file-state cache so streaming arguments do not re-read the same file every update. */
+const FILE_CACHE_LIMIT = 32;
 /** LCS cells allowed for a projected diff; past this the middle is shown as a block. */
 const MAX_DIFF_CELLS = 250_000;
 const CONTEXT_LINES = 3;
@@ -265,11 +267,38 @@ interface FileState {
   content?: string;
 }
 
+interface CachedFile {
+  mtimeMs: number;
+  ctimeMs: number;
+  size: number;
+  state: FileState;
+}
+
+const fileCache = new Map<string, CachedFile>();
+
+/** Drop cached file reads (tests and explicit cache resets). */
+export const clearPendingCache = (): void => {
+  fileCache.clear();
+};
+
 const readExisting = (absolutePath: string): FileState => {
   try {
     const stats = statSync(absolutePath);
     if (!stats.isFile() || stats.size > MAX_PREVIEW_BYTES) return { exists: true };
-    return { exists: true, content: readFileSync(absolutePath, "utf8") };
+    const cached = fileCache.get(absolutePath);
+    if (cached && cached.mtimeMs === stats.mtimeMs && cached.ctimeMs === stats.ctimeMs && cached.size === stats.size) {
+      // Refresh insertion order so a hot file stays in the bounded cache.
+      fileCache.delete(absolutePath);
+      fileCache.set(absolutePath, cached);
+      return cached.state;
+    }
+    const state: FileState = { exists: true, content: readFileSync(absolutePath, "utf8") };
+    if (fileCache.size >= FILE_CACHE_LIMIT) {
+      const oldest = fileCache.keys().next();
+      if (!oldest.done) fileCache.delete(oldest.value);
+    }
+    fileCache.set(absolutePath, { mtimeMs: stats.mtimeMs, ctimeMs: stats.ctimeMs, size: stats.size, state });
+    return state;
   } catch {
     return { exists: false };
   }

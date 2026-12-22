@@ -73,7 +73,7 @@ const CACHE_LIMIT = 64;
 /** Custom entry type for a diff of files changed by a tool the extension does not own. */
 const DIFF_ENTRY = "pierre-diff";
 /** How often a running tool's worktree diff is refreshed in the live widget. */
-const LIVE_POLL_MS = 250;
+const LIVE_POLL_MS = 500;
 
 interface DiffEntryData {
   patch: string;

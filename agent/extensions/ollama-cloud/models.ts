@@ -39,6 +39,8 @@ const FETCH_TIMEOUT_MS = 10000;
 // How long a stored catalog is considered fresh before the next network refresh
 // (mirrors pi-mono's REMOTE_CATALOG_REFRESH_INTERVAL_MS in remote-catalog-provider.ts).
 const REFRESH_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+/** `/api/show` answers are stable within a session; cached to avoid refetching every model on discovery. */
+const SHOW_CACHE_TTL_MS = 5 * 60 * 1000;
 
 /** API id served by this extension's provider-level `classifiers` map. */
 export const DECISION_API = "ollama-system-one";
@@ -254,11 +256,36 @@ export async function fetchModelIds(signal?: AbortSignal, timeoutMs = FETCH_TIME
   return ids;
 }
 
+export interface FetchModelDetailsOptions {
+  /** Bypass the in-process `/api/show` cache (a forced catalog refresh). */
+  force?: boolean;
+  /** Override the cache TTL; 0 disables caching. */
+  cacheTtlMs?: number;
+}
+
+interface CachedShow {
+  expiresAt: number;
+  data: OllamaShowResponse;
+}
+
+const showCache = new Map<string, CachedShow>();
+
+/** Clear cached `/api/show` details (tests and explicit resets). */
+export const clearModelDetailsCache = (): void => {
+  showCache.clear();
+};
+
 export async function fetchModelDetails(
   id: string,
   signal?: AbortSignal,
   timeoutMs = FETCH_TIMEOUT_MS,
+  options?: FetchModelDetailsOptions,
 ): Promise<OllamaShowResponse> {
+  const ttl = options?.cacheTtlMs ?? SHOW_CACHE_TTL_MS;
+  if (ttl > 0 && options?.force !== true) {
+    const cached = showCache.get(id);
+    if (cached && cached.expiresAt > Date.now()) return cached.data;
+  }
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const apiKey = process.env.OLLAMA_API_KEY;
   if (apiKey) {
@@ -292,6 +319,13 @@ export async function fetchModelDetails(
       `Failed to fetch /api/show for ${id}: unexpected response shape (expected string capabilities and model_info object).`,
     );
   }
+  if (ttl > 0) {
+    if (showCache.size >= 128 && !showCache.has(id)) {
+      const oldest = showCache.keys().next();
+      if (!oldest.done) showCache.delete(oldest.value);
+    }
+    showCache.set(id, { expiresAt: Date.now() + ttl, data: res.data });
+  }
   return res.data;
 }
 
@@ -304,9 +338,10 @@ export async function fetchModelDetails(
 export async function refreshOllamaCloudModels(
   modelIds: string[],
   signal?: AbortSignal,
+  options?: FetchModelDetailsOptions,
 ): Promise<{ models: Record<string, OllamaShowResponse>; failed: number }> {
   const detailResults = await concurrentMap(modelIds, 8, async (id) => {
-    return [id, await fetchModelDetails(id, signal)] as const;
+    return [id, await fetchModelDetails(id, signal, FETCH_TIMEOUT_MS, options)] as const;
   });
   const models: Record<string, OllamaShowResponse> = {};
   let failed = 0;
@@ -395,7 +430,7 @@ export async function refreshOllamaCatalog(context: RefreshModelsContext): Promi
     if (listedModelIds.length === 0) {
       return fallback;
     }
-    const result = await refreshOllamaCloudModels(listedModelIds, context.signal);
+    const result = await refreshOllamaCloudModels(listedModelIds, context.signal, { force: context.force === true });
     raw = result.models;
     failed = result.failed;
   } catch (error) {

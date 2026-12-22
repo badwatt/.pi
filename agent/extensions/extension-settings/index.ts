@@ -1,9 +1,9 @@
 /**
  * Extension Settings — centralized persistence for extension state in settings.json.
  *
- * All extension settings are stored under the "extensions" key:
+ * All extension settings are stored under the "extensionSettings" key:
  *
- *   "extensions": {
+ *   "extensionSettings": {
  *     "<extensionName>": <value>
  *   }
  *
@@ -11,7 +11,7 @@
  */
 
 import { getAgentDir } from "@mariozechner/pi-coding-agent";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 const log = {
   warn: (...args: unknown[]) => console.warn("[extension-settings]", ...args),
@@ -34,9 +34,13 @@ function readSettings(): Record<string, unknown> {
 }
 
 function writeSettings(settings: Record<string, unknown>): void {
+  const file = settingsPath();
+  const temp = `${file}.tmp-${process.pid}`;
   try {
-    writeFileSync(settingsPath(), JSON.stringify(settings, null, 2) + "\n");
+    writeFileSync(temp, JSON.stringify(settings, null, 2) + "\n");
+    renameSync(temp, file);
   } catch (err) {
+    rmSync(temp, { force: true });
     log.error("Failed to write settings.json:", err);
   }
 }
@@ -60,6 +64,16 @@ export function getExtSetting(key: string, defaultValue: unknown): unknown;
 export function getExtSetting<T>(key: string, defaultValue: T): T {
   const ext = loadExtSettings();
   return (ext[key] as T) ?? defaultValue;
+}
+
+/** Get a setting only when it passes an extension-provided type guard; otherwise the default. */
+export function getExtSettingValidated<T>(
+  key: string,
+  defaultValue: T,
+  isValid: (value: unknown) => value is T,
+): T {
+  const value = loadExtSettings()[key];
+  return isValid(value) ? value : defaultValue;
 }
 
 /** Set a single extension setting (reads fresh, merges, writes atomically). */

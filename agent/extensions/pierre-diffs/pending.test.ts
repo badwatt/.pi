@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { applyPendingEdits, pendingEdits, pendingPreview } from "./pending.ts";
+import { applyPendingEdits, clearPendingCache, pendingEdits, pendingPreview } from "./pending.ts";
 
 const withDir = (fn: (dir: string) => void): void => {
   const dir = mkdtempSync(join(tmpdir(), "pierre-pending-"));
@@ -125,6 +125,28 @@ test("pendingPreview projects edits with multiple hunks and rejects unsafe proje
     assert.equal(pendingPreview("edit", { path: "missing.txt", oldText: "a", newText: "b" }, dir), undefined);
     assert.equal(pendingPreview("edit", { path: "code.txt" }, dir), undefined);
     assert.equal(pendingPreview("edit", null, dir), undefined);
+  });
+});
+
+test("pendingPreview caches file reads and refreshes them when the file changes", () => {
+  withDir((dir) => {
+    clearPendingCache();
+    const file = join(dir, "cached.txt");
+    writeFileSync(file, "one\n");
+    const args = { path: "cached.txt", oldText: "one", newText: "two" };
+    assert.match(pendingPreview("edit", args, dir)?.patch ?? "", /^\+two$/m);
+    // A second projection of the unchanged file is a cache hit.
+    assert.match(pendingPreview("edit", args, dir)?.patch ?? "", /^\+two$/m);
+    // A changed file (new mtime/ctime/size) is re-read and the old cache entry replaced.
+    writeFileSync(file, "one\nmore\n");
+    assert.match(pendingPreview("edit", args, dir)?.patch ?? "", /^\+two$/m);
+    // 32 further files exercise cache eviction.
+    for (let index = 0; index < 33; index++) {
+      writeFileSync(join(dir, `f${index}.txt`), "x\n");
+      assert.equal(pendingPreview("write", { path: `f${index}.txt`, content: "y\n" }, dir)?.label, "pending overwrite");
+    }
+    clearPendingCache();
+    assert.match(pendingPreview("edit", args, dir)?.patch ?? "", /^\+two$/m);
   });
 });
 

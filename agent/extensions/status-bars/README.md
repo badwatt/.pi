@@ -70,11 +70,13 @@ None. The bars install themselves on `session_start` and are dropped on
 | File | Purpose |
 | --- | --- |
 | `index.ts` | Extension wiring: the pinned row, the footer, the status snapshot between them, event handlers |
+| `layout-adapter.ts` | Versioned guard around Pi's fullscreen `layout-node` internals; reports `{ installed: false }` when the shape is missing or changes so the widget fallback stays in charge |
 | `format.ts` | Pure helpers (formatting, segment rendering, `renderTopBar`). No runtime Pi dependencies |
-| `format.test.ts` | Unit tests for `format.ts` |
+| `format.test.ts`, `tests/layout-adapter.test.ts`, `tests/index.test.ts` | Unit tests for formatting, the layout adapter and the extension wiring |
 
 ## Tests
 
 ```sh
-node --test agent/extensions/status-bars/format.test.ts
+cd agent/extensions/status-bars
+node --import ./tests/ts-resolve.mjs --test format.test.ts tests/*.test.ts
 ```
