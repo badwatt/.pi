@@ -1,11 +1,10 @@
 # ollama-cloud
 
-Ollama Cloud for Chat and for decisions, from one extension and one credential: the chat
-catalog and the Clef decision model. Usage/quota bars live in the separate `usage`
-extension; web search and fetch come from `pi-web-access`.
+Ollama Cloud for chat and decision models, from one extension and one credential. Usage/quota
+bars live in the separate `usage` extension; web search and fetch come from `pi-web-access`.
 
 Vendored from `pi-ollama-cloud` (MIT, LICENSE included) and merged with the former
-`ollama-clef` extension, so `/login` lists **one** Ollama entry instead of two.
+decision-model extension, so `/login` lists **one** Ollama entry instead of two.
 
 ## Why the merge needed care
 
@@ -23,39 +22,45 @@ The last line is what this extension does. The id stays `ollama-cloud`, so the s
 credential is unchanged — measured: `{configured: true, source: "environment"}` after
 the re-registration, and `glm-5.4` still resolves.
 
-## Decision models are a catalogue, not one id
+## Decision models are discovered, not named
 
-`clef:27b` is not hardcoded. `models.ts` owns the family list that keeps decision models
-out of the chat catalog (`EXCLUDED_CHAT_MODEL_FAMILIES`, today `clef` and `clef-flash`),
-and `isDecisionModel` is the same list read the other way. `fetchDecisionModels` asks
-`/v1/models` which of those families exist and builds a classifier model for each, so a
-model Ollama ships tomorrow appears with **one addition to that family list** and nothing
-else.
+There is no hardcoded decision-model list. `models.ts` asks Ollama's `/api/show` for
+every model's capabilities and classifies by capability:
 
-The family set is the single switch:
+- `tools` without `decision` → a chat model;
+- `decision` → a decision model served through `/v1/systemone`;
+- a decision model that also reports `vision` → `input: ["text", "image"]` with
+  `inputLimits.images.maxPerRequest: 4`.
 
-```ts
-// models.ts
-export const EXCLUDED_CHAT_MODEL_FAMILIES = new Set(["clef", "clef-flash"]);
-```
-
-Offline, or when the catalog cannot be read, a fallback keeps `clef:27b` working.
+Any decision model Ollama adds appears automatically; adding a new model never requires
+touching this extension.
 
 ## Registration and refresh
 
-`registerMergedProvider()` runs on `session_start`: it unregisters the built-in and
-registers our own provider with the chat catalog plus every decision model.
-`refreshModels` returns the live chat catalog **and re-appends the decision models**,
-because a refresh replaces the list wholesale — without that, Clef disappeared the first
-time the catalog refreshed.
+On Pi 1.11+, decision models are first-class: a model declares `type: "classifier"`, its own
+`api`, `input` and `inputLimits`, and the provider serves it through `classifiers[api]`
+(or a provider-level `classify`). `models.json` supports `classifierModelOverrides` for
+these entries, so users can tweak name, price, input or image limits without editing
+this extension. The extension follows that contract:
 
-The decision catalogue is deliberately not awaited there. It comes from the same
-`/v1/models` list as the chat catalog but as its own round trip, and waiting for it put
-that request on the startup path: measured **374 ms → 103 ms** for the whole extension
-(`--mode rpc`, `get_state`, medians of 7). When `isStoredCatalogFresh` holds — the 4 h
-cooldown `refreshOllamaCatalog` already applies to the chat catalog — `refreshModels`
-returns the shipped `FALLBACK_DECISION_MODELS` instead, and the `session_start` handler
-refines the catalogue in the background whenever Ollama lists more decision families.
+- Every discovered decision model has `type: "classifier"`, `api: "ollama-system-one"`,
+  `input: ["text"]` or `["text", "image"]`, and `inputLimits` when it accepts images.
+- `classifyDecision` receives Pi's classifier context (`state`, `questions`, optional
+  `images`) and sends Ollama's wire format: question type `bool` becomes `noul`, and
+  images go in the top-level `images` array as raw base64.
+  Ollama's cloud limit is 4 images per request (PNG/JPEG/WebP); an over-limit or
+  unsupported image fails before any request is made.
+- Pi's built-in `typesafe-system-one` client is deliberately not reused: it encodes
+  images as data URLs or a TypeSafe assets map, and Ollama's `/v1/systemone` rejects
+  both and expects raw base64.
+
+`registerMergedProvider()` runs at load and again on `session_start`: it unregisters the
+built-in and registers our own provider with the chat catalog plus every decision model.
+`refreshModels` returns the live chat **and** decision catalog from one refresh, so a
+refresh replaces the list with both kinds together. The full catalog is persisted, so the
+restore phase has decision models immediately on later launches; `session_start` also
+refreshes the decision catalogue in the background so models added by Ollama appear
+without a restart.
 
 There is deliberately no provider-level `api`: it would apply to every model, including
 the decision models, whose implementation is keyed by their own api id
@@ -65,8 +70,8 @@ the decision models, whose implementation is keyed by their own api id
 
 | File | Origin |
 | --- | --- |
-| `index.ts` | `pi-ollama-cloud`'s `index.ts` + the Clef classifier, merged into one registration |
-| `models.ts`, `models.generated.ts`, `limits/pricing/reasoning.generated.ts` | copied; `isDecisionModel`/modelFamily added |
+| `index.ts` | `pi-ollama-cloud`'s `index.ts` + the decision classifier, merged into one registration |
+| `models.ts`, `models.generated.ts`, `limits/pricing/reasoning.generated.ts` | copied; capability-based decision discovery added |
 | `utils.ts`, `thinking-levels.ts` | copied; `getCloudApiKey`, `httpError` and `envInt` dropped with the web tools |
 | `LICENSE` | MIT, from the package |
 
@@ -78,6 +83,6 @@ the decision models, whose implementation is keyed by their own api id
 Sibling imports use `./x.js` (this repo's convention; pi's bundler maps them to the
 `.ts` source).
 
-The former `agent/extensions/ollama-clef` is gone: its classifier lives here now, and
+The former separate decision-model extension is gone: its classifier lives here now, and
 `ollama-cloud-decisions` no longer exists as a provider id — chains that named it must use
-`ollama-cloud/clef:27b`.
+`ollama-cloud/<decision-model-id>`.

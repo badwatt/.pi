@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	EXCLUDED_CHAT_MODEL_FAMILIES,
+	DECISION_API,
+	DECISION_MAX_IMAGES,
+	assembleDecisionModels,
 	assembleModels,
 	fetchModelDetails,
 	fetchModelIds,
 	isChatModel,
 	isDecisionModel,
 	isStoredCatalogFresh,
-	modelFamily,
 	refreshOllamaCatalog,
 	refreshOllamaCloudModels,
 } from "../models.ts";
@@ -27,15 +28,16 @@ const withFetch = async (handler: Handler, fn: () => Promise<void>) => {
 };
 
 const SHOW_OK = { capabilities: ["tools", "thinking", "vision"], model_info: { "llama.context_length": 8192 } };
+const SHOW_DECISION = { capabilities: ["decision"], model_info: { "llama.context_length": 65536 } };
+const SHOW_VISION_DECISION = { capabilities: ["decision", "vision"], model_info: { "llama.context_length": 65536 } };
 
-test("model families classify chat vs decision models", () => {
-	assert.equal(modelFamily("clef:27b"), "clef");
-	assert.equal(modelFamily("plain"), "plain");
-	assert.equal(isChatModel("beam"), true);
-	assert.equal(isChatModel("clef:27b"), false);
-	assert.equal(isDecisionModel("clef-flash:8b"), true);
-	assert.equal(isDecisionModel("beam"), false);
-	assert.ok(EXCLUDED_CHAT_MODEL_FAMILIES.has("clef"));
+test("model capabilities classify chat vs decision models", () => {
+	assert.equal(isChatModel(SHOW_OK), true);
+	assert.equal(isDecisionModel(SHOW_OK), false);
+	assert.equal(isChatModel(SHOW_DECISION), false);
+	assert.equal(isDecisionModel(SHOW_DECISION), true);
+	assert.equal(isDecisionModel({ capabilities: ["tools", "decision"], model_info: {} }), true);
+	assert.equal(isChatModel({ capabilities: ["tools", "decision"], model_info: {} }), false);
 });
 
 test("assembleModels validates, filters and builds configs", () => {
@@ -43,7 +45,7 @@ test("assembleModels validates, filters and builds configs", () => {
 		"model-a": SHOW_OK,
 		"model-b": { capabilities: ["tools"], model_info: null },
 		"no-tools": { capabilities: ["thinking"] },
-		"clef:27b": SHOW_OK,
+		"decider:1b": SHOW_DECISION,
 	});
 	assert.equal(models.length, 2);
 	assert.equal(models[0]?.id, "model-a");
@@ -61,6 +63,27 @@ test("assembleModels validates, filters and builds configs", () => {
 	);
 });
 
+test("assembleDecisionModels builds generic decision model configs from capabilities", () => {
+	const decisions = assembleDecisionModels({
+		"decider:1b": SHOW_DECISION,
+		"vision-decider:2b": SHOW_VISION_DECISION,
+		"model-a": SHOW_OK,
+	});
+	assert.equal(decisions.length, 2);
+	assert.deepEqual(decisions[0], {
+		type: "classifier",
+		id: "decider:1b",
+		name: "decider:1b",
+		api: DECISION_API,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 65536,
+	});
+	assert.equal(decisions[1]?.type, "classifier");
+	assert.deepEqual(decisions[1]?.input, ["text", "image"]);
+	assert.deepEqual(decisions[1]?.inputLimits, { images: { maxPerRequest: DECISION_MAX_IMAGES } });
+});
+
 test("isStoredCatalogFresh respects force, stored time and cooldown", () => {
 	const now = Date.now();
 	assert.equal(isStoredCatalogFresh({ force: true, stored: { checkedAt: now, models: [] }, allowNetwork: true, signal: new AbortController().signal } as never), false);
@@ -75,9 +98,9 @@ test("fetchModelIds validates responses, auth header and errors", async () => {
 	try {
 		await withFetch((_url, init) => {
 			assert.equal(init.headers.Authorization, "Bearer secret");
-			return { status: 200, body: { data: [{ id: "a" }, { id: "clef:27b" }] } };
+			return { status: 200, body: { data: [{ id: "a" }, { id: "decider:1b" }] } };
 		}, async () => {
-			assert.deepEqual(await fetchModelIds(), ["a", "clef:27b"]);
+			assert.deepEqual(await fetchModelIds(), ["a", "decider:1b"]);
 		});
 		delete process.env.OLLAMA_API_KEY;
 		await withFetch(() => ({ status: 200, body: { data: [{ id: "a" }] } }), async () => {
@@ -181,35 +204,37 @@ test("refreshOllamaCatalog restore, cooldown, network success, persistence varia
 		checkedAt: 1,
 		models: [
 			{ id: "beam", provider: "ollama-cloud", api: "openai-completions", baseUrl: "x" },
-			{ id: "clef:27b", provider: "ollama-cloud", api: "openai-completions", baseUrl: "x" },
+			{ type: "classifier", id: "decider:1b", provider: "ollama-cloud", api: DECISION_API, baseUrl: "x" },
 		],
 	} as never;
-	// Restore phase with stored fallback filtered to chat models.
+	// Restore phase returns every stored model, chat and decision alike.
 	const restored = await refreshOllamaCatalog({ allowNetwork: false, signal, stored } as never);
-	assert.deepEqual(restored.map((m) => m.id), ["beam"]);
+	assert.deepEqual(restored.map((m) => m.id), ["beam", "decider:1b"]);
 	// Aborted signal also returns the fallback.
 	const aborted = new AbortController();
 	aborted.abort();
-	assert.deepEqual((await refreshOllamaCatalog({ allowNetwork: true, signal: aborted.signal, stored } as never)).map((m) => m.id), ["beam"]);
-	// Stored fallback that filters to empty uses the generated catalog.
-	const onlyDecision = { checkedAt: 1, models: [{ id: "clef:27b" }] } as never;
+	assert.deepEqual((await refreshOllamaCatalog({ allowNetwork: true, signal: aborted.signal, stored } as never)).map((m) => m.id), ["beam", "decider:1b"]);
+	// No stored snapshot falls back to the generated chat catalog.
 	assert.deepEqual(await refreshOllamaCatalog({ allowNetwork: false, signal } as never), GENERATED_MODELS);
-	assert.deepEqual(await refreshOllamaCatalog({ allowNetwork: false, signal: aborted.signal, stored: onlyDecision } as never), GENERATED_MODELS);
+	assert.deepEqual(await refreshOllamaCatalog({ allowNetwork: false, signal: aborted.signal } as never), GENERATED_MODELS);
 	// Fresh stored catalog skips the network.
-	assert.equal((await refreshOllamaCatalog({ allowNetwork: true, forced: false, force: false, stored: { checkedAt: Date.now(), models: stored.models }, signal } as never)).length, 1);
+	assert.equal((await refreshOllamaCatalog({ allowNetwork: true, forced: false, force: false, stored: { checkedAt: Date.now(), models: stored.models }, signal } as never)).length, 2);
 
 	// Network success with publish true, publish false, and publish throw.
 	await withFetch((url, init) => {
-		if (url.endsWith("/v1/models")) return { status: 200, body: { data: [{ id: "model-a" }, { id: "clef:27b" }] } };
-		return { status: 200, body: SHOW_OK };
+		if (url.endsWith("/v1/models")) return { status: 200, body: { data: [{ id: "model-a" }, { id: "decider:1b" }] } };
+		const body = JSON.parse(init.body);
+		return { status: 200, body: body.model === "decider:1b" ? SHOW_DECISION : SHOW_OK };
 	}, async () => {
 		const published: unknown[] = [];
 		const models = await refreshOllamaCatalog({
 			allowNetwork: true, force: true, signal,
 			publish: async (x: unknown) => { published.push(x); return true; },
 		} as never);
-		assert.equal(models.length, 1);
+		assert.equal(models.length, 2);
 		assert.equal(models[0]?.provider, "ollama-cloud");
+		assert.equal(models[0]?.api, "openai-completions");
+		assert.equal(models[1]?.api, DECISION_API);
 		assert.equal(published.length, 1);
 
 		const origWarn = console.warn;
@@ -228,8 +253,8 @@ test("refreshOllamaCatalog restore, cooldown, network success, persistence varia
 		} finally { console.warn = origWarn; }
 	});
 
-	// Empty model list after filtering returns the generated fallback.
-	await withFetch((url) => url.endsWith("/v1/models") ? { status: 200, body: { data: [{ id: "clef:27b" }] } } : { status: 200, body: SHOW_OK }, async () => {
+	// Empty model list returns the generated fallback.
+	await withFetch((url) => url.endsWith("/v1/models") ? { status: 200, body: { data: [] } } : { status: 200, body: SHOW_OK }, async () => {
 		assert.deepEqual(await refreshOllamaCatalog({ allowNetwork: true, force: true, signal } as never), GENERATED_MODELS);
 	});
 

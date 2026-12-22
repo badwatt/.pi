@@ -12,7 +12,6 @@ export interface ModelPrice {
 
 export const MODEL_PRICING: Record<string, ModelPrice> = {
   beam: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  "clef:27b": { input: 0.24, output: 0, cacheRead: 0.24, cacheWrite: 0 },
   "deepseek-v4-pro:0813": { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
   "deepseek-v4.1-flash": { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
   "deepseek-v4.1-flash:1017": { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },

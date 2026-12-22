@@ -40,6 +40,11 @@ const FETCH_TIMEOUT_MS = 10000;
 // (mirrors pi-mono's REMOTE_CATALOG_REFRESH_INTERVAL_MS in remote-catalog-provider.ts).
 const REFRESH_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
+/** API id served by this extension's provider-level `classifiers` map. */
+export const DECISION_API = "ollama-system-one";
+/** Ollama Cloud accepts up to this many images per decision request. */
+export const DECISION_MAX_IMAGES = 4;
+
 // The cloud extension always targets ollama.com; local Ollama daemons (typically
 // pointed at via OLLAMA_API_BASE for the local CLI) are a different product and
 // must not silently redirect cloud requests. Warn once at module load if the
@@ -147,44 +152,25 @@ function buildCompat(): ChatModelConfig["compat"] {
   };
 }
 
-// Explicitly exclude model families that should not be offered as Pi chat
-// models, even if /api/show advertises tool capability. This covers models
-// served through a different API or otherwise unsuitable for chat; add future
-// exclusions here. The same assembly path feeds live refresh and the generated
-// fallback catalog.
-export const EXCLUDED_CHAT_MODEL_FAMILIES = new Set(["clef", "clef-flash"]);
+// Explicitly decide what a model is from `/api/show` capabilities, never from
+// its name: chat models need `tools` and are not decision models; decision
+// models report `decision` and never appear in the chat catalog.
+export const isDecisionModel = (data: OllamaShowResponse): boolean => data.capabilities.includes("decision");
 
-/**
- * The family a model id belongs to: `clef:27b` -> `clef`.
- *
- * Families, not ids: the exclusion list has to cover `clef:27b`, `clef-flash` and
- * whatever Ollama ships next under the same name.
- */
-export const modelFamily = (id: string): string => id.split(":", 1)[0] ?? id;
+export const isChatModel = (data: OllamaShowResponse): boolean =>
+  data.capabilities.includes("tools") && !isDecisionModel(data);
 
-export function isChatModel(id: string): boolean {
-  return !EXCLUDED_CHAT_MODEL_FAMILIES.has(modelFamily(id));
-}
-
-/**
- * A model Ollama serves through the System One (decision) API rather than chat.
- *
- * The same list that keeps these out of the chat catalog is what puts them in the
- * decision catalog, so one new family — one addition here — reaches both.
- */
-export function isDecisionModel(id: string): boolean {
-  return EXCLUDED_CHAT_MODEL_FAMILIES.has(modelFamily(id));
-}
+const validatedEntries = (raw: Record<string, unknown>): Array<readonly [string, OllamaShowResponse]> =>
+  Object.entries(raw).map(([id, data]) => {
+    if (!isOllamaShowResponse(data)) {
+      throw new Error(`Invalid /api/show response for ${id}: expected string capabilities and model_info object.`);
+    }
+    return [id, data] as const;
+  });
 
 export function assembleModels(raw: Record<string, unknown>): ChatModelConfig[] {
-  return Object.entries(raw)
-    .map(([id, data]) => {
-      if (!isOllamaShowResponse(data)) {
-        throw new Error(`Invalid /api/show response for ${id}: expected string capabilities and model_info object.`);
-      }
-      return [id, data] as const;
-    })
-    .filter(([id, data]) => isChatModel(id) && data.capabilities.includes("tools"))
+  return validatedEntries(raw)
+    .filter(([, data]) => isChatModel(data))
     .map(([id, data]) => ({
       id,
       name: id,
@@ -196,6 +182,42 @@ export function assembleModels(raw: Record<string, unknown>): ChatModelConfig[] 
       maxTokens: resolveMaxTokens(id),
       compat: buildCompat(),
     }));
+}
+
+/** A decision model config, matching Pi's `type: "classifier"` model shape. */
+export interface DecisionModelConfig {
+  type: "classifier";
+  id: string;
+  name: string;
+  api: string;
+  input: ("text" | "image")[];
+  inputLimits?: { images: { maxPerRequest: number } };
+  cost: ModelPrice;
+  contextWindow: number;
+}
+
+/**
+ * Decision models are discovered from `/api/show`, not from their names: any
+ * model that reports the `"decision"` capability is served through the
+ * System One endpoint instead of chat. Vision-capable decision models accept
+ * a shared image array; the rest stay text-only.
+ */
+export function assembleDecisionModels(raw: Record<string, unknown>): DecisionModelConfig[] {
+  return validatedEntries(raw)
+    .filter(([, data]) => isDecisionModel(data))
+    .map(([id, data]) => {
+      const vision = data.capabilities.includes("vision");
+      return {
+        type: "classifier" as const,
+        id,
+        name: id,
+        api: DECISION_API,
+        input: (vision ? ["text", "image"] : ["text"]) as ("text" | "image")[],
+        ...(vision ? { inputLimits: { images: { maxPerRequest: DECISION_MAX_IMAGES } } } : {}),
+        cost: resolvePrice(id),
+        contextWindow: getContextLength(data.model_info ?? {}),
+      };
+    });
 }
 
 // --- Fetch Models ---
@@ -331,12 +353,12 @@ export function isStoredCatalogFresh(context: RefreshModelsContext): boolean {
  */
 export async function refreshOllamaCatalog(context: RefreshModelsContext): Promise<ProviderModelConfig[]> {
   // The fallback list: supported models from the persisted snapshot (copied)
-  // when any remain, else the baked-in list. Filtering removes families that
-  // were excluded after an older snapshot was stored. Falling back when the
-  // filter empties the snapshot prevents [] from propagating across sessions.
+  // when any remain, else the baked-in chat catalog. The snapshot can hold
+  // chat and decision models; both are kept because a refresh replaces the
+  // list wholesale.
   // A mutable copy is returned because the stored list is `readonly` and the
   // return type is a mutable array.
-  const storedModels = context.stored?.models.filter(({ id }) => isChatModel(id));
+  const storedModels = context.stored?.models;
   const fallback = storedModels?.length ? [...storedModels] : GENERATED_MODELS;
 
   // Restore phase. Rehydrate from the persisted snapshot so removals stick
@@ -370,11 +392,10 @@ export async function refreshOllamaCatalog(context: RefreshModelsContext): Promi
     if (context.signal.aborted) {
       return fallback;
     }
-    const modelIds = listedModelIds.filter(isChatModel);
-    if (modelIds.length === 0) {
+    if (listedModelIds.length === 0) {
       return fallback;
     }
-    const result = await refreshOllamaCloudModels(modelIds, context.signal);
+    const result = await refreshOllamaCloudModels(listedModelIds, context.signal);
     raw = result.models;
     failed = result.failed;
   } catch (error) {
@@ -389,8 +410,10 @@ export async function refreshOllamaCatalog(context: RefreshModelsContext): Promi
     return fallback;
   }
 
-  const models = assembleModels(raw);
-  // Guard: an empty assembled list (e.g. the live API returned no tools-capable
+  const chatModels = assembleModels(raw);
+  const decisionModels = assembleDecisionModels(raw);
+  const models = [...chatModels, ...decisionModels];
+  // Guard: an empty assembled list (e.g. the live API returned no usable
   // models) must not be persisted or swapped in, or it would kill the provider
   // for the cooldown window. Keep the last good catalog instead.
   if (models.length === 0) {
@@ -404,7 +427,7 @@ export async function refreshOllamaCatalog(context: RefreshModelsContext): Promi
   const persisted = models.map((model) => ({
     ...model,
     provider: "ollama-cloud",
-    api: "openai-completions",
+    api: "api" in model ? model.api : "openai-completions",
     baseUrl: `${OLLAMA_BASE}/v1`,
   }));
 

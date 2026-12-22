@@ -28,92 +28,108 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { GENERATED_MODELS } from "./models.generated.js";
-import { OLLAMA_BASE, isDecisionModel, isStoredCatalogFresh, refreshOllamaCatalog } from "./models.js";
+import {
+  DECISION_API,
+  DECISION_MAX_IMAGES,
+  OLLAMA_BASE,
+  assembleDecisionModels,
+  fetchModelIds,
+  refreshOllamaCatalog,
+  refreshOllamaCloudModels,
+  type DecisionModelConfig,
+} from "./models.js";
 
-// --- Clef, the decision model -------------------------------------------------------
+// --- Decision models ----------------------------------------------------------------
 //
-// Ollama serves Clef through `/v1/systemone` instead of chat completions. Pi's built-in
-// System One client is bound to its own providers, so this implements the small
-// `classify()` call itself. It used to be a separate extension (ollama-clef) registering
-// its own provider; merging it here means one credential and one /login entry.
+// Ollama serves decision models through `/v1/systemone` instead of chat completions.
+// Pi's built-in System One client would send images as data URLs or a TypeSafe assets
+// map, while Ollama's cloud API takes a raw base64 `images` array (up to 4 images).
+// This implements the small `classify()` call on top of Pi 1.11's decision-model
+// interface: `type: "classifier"`, `input`, `inputLimits` and a provider-level
+// classifier keyed by the model's own api id.
 
-const CLEF_API = "ollama-system-one";
-const CLEF_PRICE = { input: 0.24, output: 0, cacheRead: 0.24, cacheWrite: 0 };
+const DECISION_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-type ClefQuestion = { type: "choice" | "score" | "bool"; [key: string]: unknown };
-type ClefContext = { state: unknown; questions: Record<string, ClefQuestion>; images?: unknown[] };
-type ClefOptions = { apiKey?: string; signal?: AbortSignal; headers?: Record<string, string> };
-type ClefModelRef = { api: string; provider: string; id: string; baseUrl: string };
+type DecisionQuestion = { type: "choice" | "score" | "bool"; [key: string]: unknown };
+type DecisionImage = { data: string; mimeType: string };
+type DecisionContext = {
+  state: unknown;
+  questions: Record<string, DecisionQuestion>;
+  images?: DecisionImage[];
+};
+type DecisionOptions = { apiKey?: string; signal?: AbortSignal; headers?: Record<string, string> };
+type DecisionModelRef = {
+  api: string;
+  provider: string;
+  id: string;
+  baseUrl: string;
+  cost?: { input?: number };
+  inputLimits?: { images?: { maxPerRequest?: number } };
+};
 
-/** One decision-model config; every entry this function builds looks the same. */
-const decisionModel = (id: string, contextWindow = 65536) => ({
-  type: "classifier" as const,
-  id,
-  name: id,
-  api: CLEF_API,
-  input: ["text"] as ("text" | "image")[],
-  cost: CLEF_PRICE,
-  contextWindow,
-});
+/** Decision models are discovered from catalog capabilities; offline there is none. */
+const FALLBACK_DECISION_MODELS: DecisionModelConfig[] = [];
 
-/**
- * The decision models Ollama lists, or the built-in fallback when the catalog cannot be
- * read.
- *
- * Discovered, not hardcoded: whatever family `isDecisionModel` accepts appears here, so
- * a future decision model is one addition to that family list and nothing else. The
- * fallback keeps `clef:27b` working offline, which is the model this shipped with.
- */
-const FALLBACK_DECISION_MODELS = [decisionModel("clef:27b")];
-
-async function fetchDecisionModels(signal?: AbortSignal): Promise<ReturnType<typeof decisionModel>[]> {
+async function fetchDecisionModels(signal?: AbortSignal): Promise<DecisionModelConfig[]> {
   try {
-    const res = await fetch(`${OLLAMA_BASE}/v1/models`, { signal });
-    if (!res.ok) return FALLBACK_DECISION_MODELS;
-    const body = await res.json();
-    const ids = (body?.data ?? [])
-      .map((entry: { id?: unknown }) => (typeof entry?.id === "string" ? entry.id : ""))
-      .filter((id: string) => id && isDecisionModel(id));
-    return ids.length > 0 ? ids.map((id: string) => decisionModel(id)) : FALLBACK_DECISION_MODELS;
+    const ids = await fetchModelIds(signal);
+    if (ids.length === 0) return [];
+    const { models } = await refreshOllamaCloudModels(ids, signal);
+    return assembleDecisionModels(models);
   } catch {
-    return FALLBACK_DECISION_MODELS;
+    return [];
   }
 }
 
-const wireQuestions = (questions: Record<string, ClefQuestion>): Record<string, ClefQuestion> =>
+const wireQuestions = (questions: Record<string, DecisionQuestion>): Record<string, DecisionQuestion> =>
   Object.fromEntries(
     Object.entries(questions).map(([id, q]) => [id, q.type === "bool" ? { ...q, type: "noul" as "bool" } : q]),
   );
 
-const toAnswer = (q: ClefQuestion, a: Record<string, unknown>): Record<string, unknown> => {
+const toAnswer = (q: DecisionQuestion, a: Record<string, unknown>): Record<string, unknown> => {
   if (q.type === "choice") return { type: "choice", choice: a.choice, probabilities: a.probabilities, confidence: a.confidence };
   if (q.type === "score") return { type: "score", score: a.score, confidence: a.confidence };
   return { type: "bool", probability: a.noul };
 };
 
-const clefUsage = (
+const decisionUsage = (
   raw: { input_tokens?: number; output_tokens?: number } | undefined,
+  inputPrice = 0,
 ): Record<string, unknown> | undefined => {
   if (!raw) return undefined;
   const input = raw.input_tokens ?? 0;
   const output = raw.output_tokens ?? 0;
-  const cost = { input: (input * CLEF_PRICE.input) / 1e6, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const cost = { input: (input * inputPrice) / 1e6, output: 0, cacheRead: 0, cacheWrite: 0 };
   return { input, output, cacheRead: 0, cacheWrite: 0, totalTokens: input + output, cost: { ...cost, total: cost.input } };
 };
 
-const classifyClef = async (
-  model: ClefModelRef,
-  context: ClefContext,
-  options?: ClefOptions,
+const classifyDecision = async (
+  model: DecisionModelRef,
+  context: DecisionContext,
+  options?: DecisionOptions,
 ): Promise<Record<string, unknown>> => {
   const base = { api: model.api, provider: model.provider, model: model.id, timestamp: Date.now() };
   try {
-    if (context.images?.length) throw new Error(`${model.id} accepts text only`);
     if (!options?.apiKey) throw new Error("No OLLAMA_API_KEY");
+    const images = context.images ?? [];
+    const maxImages = model.inputLimits?.images?.maxPerRequest ?? DECISION_MAX_IMAGES;
+    if (images.length > maxImages) {
+      throw new Error(`${model.id} accepts at most ${maxImages} images, got ${images.length}`);
+    }
+    for (const image of images) {
+      if (!DECISION_IMAGE_TYPES.has(image.mimeType)) {
+        throw new Error(`${model.id} accepts PNG, JPEG, and WebP images, got ${image.mimeType}`);
+      }
+    }
     const res = await fetch(`${model.baseUrl.replace(/\/+$/u, "")}/systemone`, {
       method: "POST",
       headers: { ...options.headers, authorization: `Bearer ${options.apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: model.id, state: context.state, questions: wireQuestions(context.questions) }),
+      body: JSON.stringify({
+        model: model.id,
+        state: context.state,
+        ...(images.length > 0 ? { images: images.map((image) => image.data) } : {}),
+        questions: wireQuestions(context.questions),
+      }),
       signal: options.signal,
     });
     const body = await res.json();
@@ -121,7 +137,12 @@ const classifyClef = async (
     const answers = Object.fromEntries(
       Object.entries(context.questions).map(([id, q]) => [id, toAnswer(q, body.answers?.[id] ?? {})]),
     );
-    return { ...base, answers, usage: clefUsage(body.usage), stopReason: "stop" };
+    return {
+      ...base,
+      answers,
+      usage: decisionUsage(body.usage, model.cost?.input ?? 0),
+      stopReason: "stop",
+    };
   } catch (error) {
     const stopReason = options?.signal?.aborted ? "aborted" : "error";
     return { ...base, answers: {}, stopReason, errorMessage: error instanceof Error ? error.message : String(error) };
@@ -169,24 +190,14 @@ export default async function (pi: ExtensionAPI) {
         ...GENERATED_MODELS.map((model) => ({ ...model, api: "openai-completions" })),
         ...decisions,
       ],
-      classifiers: { [CLEF_API]: { classify: classifyClef } },
-      // A catalog refresh replaces the model list with the live chat catalog, which has
-      // no decision models in it, so they are re-appended to whatever it returns.
+      classifiers: { [DECISION_API]: { classify: classifyDecision } },
+      // A catalog refresh replaces the model list with the live chat and decision
+      // catalog, so both are returned together.
       refreshModels: async (context: any) => {
         const refreshed = await refreshOllamaCatalog(context);
-        // The decision catalogue comes from the same `/v1/models` list, but as its own
-        // round trip. Awaiting it here put that request on the startup path: measured
-        // ~280 ms before the first command (`--mode rpc`, `get_state`). With a fresh
-        // snapshot the stored models carry no decision family, so the fetch bought
-        // nothing; the shipped fallback is returned instead and the `session_start`
-        // handler refines the catalogue in the background on every start.
-        const current = isStoredCatalogFresh(context)
-          ? FALLBACK_DECISION_MODELS
-          : await fetchDecisionModels(context?.signal);
-        return [
-          ...refreshed.map((model) => ({ ...model, api: "openai-completions" })),
-          ...current,
-        ];
+        return refreshed.map((model: any) =>
+          model.type === "classifier" ? model : { ...model, api: "openai-completions" },
+        );
       },
     } as never);
   }
@@ -204,7 +215,7 @@ export default async function (pi: ExtensionAPI) {
     // The live decision catalogue, once the scoped list has already been resolved: a
     // second registration is cheap and keeps the network off the critical path.
     void fetchDecisionModels(ctx?.signal).then((decisions) => {
-      if (decisions.length > FALLBACK_DECISION_MODELS.length) registerMergedProvider(decisions);
+      if (decisions.length > 0) registerMergedProvider(decisions);
     });
   });
 }
